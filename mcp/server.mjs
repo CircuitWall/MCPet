@@ -88,9 +88,18 @@ const SCRIPT_STEP_SCHEMA = z
       .optional()
       .describe("How long the bubble stays visible. Defaults to the step duration, capped at 60 seconds."),
   })
-  .refine((step) => (step.action_id === undefined) !== (step.event_type === undefined), {
-    message: "Each step needs exactly one of action_id or event_type.",
-  });
+  .refine(
+    (step) => {
+      const hasAction = step.action_id !== undefined;
+      const hasEvent = step.event_type !== undefined;
+      if (hasAction && hasEvent) return false;
+      return hasAction || hasEvent || Boolean(step.message?.trim());
+    },
+    {
+      message:
+        "Each step needs exactly one of action_id or event_type, or a message for a bubble-only step.",
+    },
+  );
 
 const DEFAULT_MCP_CONFIG = {
   serverName: "jarela-pet",
@@ -360,7 +369,7 @@ server.tool(
 
 server.tool(
   "pet_script",
-  "Run a scripted sequence of pet actions. Each step plays an action (or a semantic event_type) for duration_ms and can show a speech bubble. Steps run automatically in order; pet_status reports the running script with the current step index, resolved action, message, duration, and remaining time. Set loop to repeat until stopped. Starting a script cancels the previous one; pet_stop, pet_act, pet_event, pet_look, or pet_move also stop it.",
+  "Run a scripted sequence of pet actions. Each step plays an action (or a semantic event_type) for duration_ms and can show a speech bubble. A step with only a message holds idle while the bubble is shown. Steps run automatically in order; pet_status reports the running script with the current step index, resolved action, message, duration, and remaining time. Set loop to repeat until stopped. Starting a script cancels the previous one; pet_stop, pet_act, pet_event, pet_look, or pet_move also stop it.",
   {
     steps: z
       .array(SCRIPT_STEP_SCHEMA)

@@ -45,6 +45,13 @@ const api: JarelaPetApi = {
     ipcRenderer.on("pet:notification", listener);
     return () => ipcRenderer.removeListener("pet:notification", listener);
   },
+  onGaze: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, index: number | null) => {
+      callback(index);
+    };
+    ipcRenderer.on("pet:gaze", listener);
+    return () => ipcRenderer.removeListener("pet:gaze", listener);
+  },
   chooseNotification: (notificationId, choiceId) =>
     ipcRenderer.invoke("pet:notification-choice", { notificationId, choiceId }) as Promise<{
       ok: boolean;

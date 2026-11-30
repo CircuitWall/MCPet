@@ -17,6 +17,8 @@ import { ScriptRunner } from "./scripts";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_EVENT_TYPES,
+  LOOK_ANGLES,
+  LOOK_ANGLE_STEP,
   describePetActions,
   isHttpUrl,
   isLaunchableUrl,
@@ -61,6 +63,15 @@ let hitRegions: HitRegions | null = null;
 let mousePassthrough: boolean | null = null;
 let mousePoll: ReturnType<typeof setInterval> | null = null;
 let eventThreadCache: { agentId: string; threadId: string } | null = null;
+let gazeIndex: number | null | undefined;
+let gazeSentAt = 0;
+let lastCursorPoint: { x: number; y: number } | null = null;
+let lastCursorMoveAt = 0;
+let lookSupportCache: { petId: string; supported: boolean } | null = null;
+
+const GAZE_DEAD_ZONE_PX = 16;
+const GAZE_IDLE_DELAY_MS = 1_200;
+const GAZE_MOVE_EPSILON_PX = 1;
 
 const bridge = new RendererBridge(() => mainWindow);
 
@@ -242,6 +253,10 @@ function createWindow(): void {
   mainWindow.setAlwaysOnTop(settings.alwaysOnTop, "floating");
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("did-finish-load", () => {
+    gazeIndex = undefined;
+    gazeSentAt = 0;
+    lastCursorPoint = null;
+    lastCursorMoveAt = 0;
     presentNotification(notificationCenter.snapshot());
   });
   mainWindow.setIgnoreMouseEvents(true);
@@ -256,6 +271,10 @@ function createWindow(): void {
     bridge.rejectAll("pet window closed");
     hitRegions = null;
     mousePassthrough = null;
+    gazeIndex = undefined;
+    gazeSentAt = 0;
+    lastCursorPoint = null;
+    lastCursorMoveAt = 0;
     mainWindow = null;
   });
 
@@ -424,16 +443,85 @@ async function getStatus(): Promise<PetStatus> {
 }
 
 function petSupportsLook(): boolean {
-  const pet = getActivePet(settings.activePetId);
-  return (
+  const petId = settings.activePetId;
+  if (lookSupportCache?.petId === petId) return lookSupportCache.supported;
+
+  const pet = getActivePet(petId);
+  const supported =
     pet.spriteVersionNumber === 2 &&
     pet.frame.columns === 8 &&
-    pet.frame.rows >= 11
-  );
+    pet.frame.rows >= 11;
+  lookSupportCache = { petId, supported };
+  return supported;
 }
 
 function getActionCatalog(): PetActionDescriptor[] {
   return describePetActions(getActivePet(settings.activePetId));
+}
+
+function sendGaze(index: number | null): void {
+  const now = Date.now();
+  // Resend an unchanged pose once a second so a renderer reload cannot leave
+  // the gaze stuck on a stale direction.
+  if (gazeIndex === index && now - gazeSentAt < 1_000) return;
+  gazeIndex = index;
+  gazeSentAt = now;
+  const petWindow = mainWindow;
+  if (petWindow && !petWindow.isDestroyed()) {
+    petWindow.webContents.send("pet:gaze", index);
+  }
+}
+
+function updateGaze(): void {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) return;
+  if (!petSupportsLook()) {
+    sendGaze(null);
+    return;
+  }
+
+  const bounds = petWindow.getBounds();
+  const petRect = hitRegions?.pet ?? null;
+  const originX =
+    bounds.x + (petRect ? petRect.x + petRect.width / 2 : bounds.width / 2);
+  const originY =
+    bounds.y +
+    (petRect
+      ? petRect.y + petRect.height * 0.48
+      : bounds.height - (activeFrame().height * settings.scale) / 2);
+
+  const cursor = screen.getCursorScreenPoint();
+  const now = Date.now();
+
+  if (!lastCursorPoint) {
+    // Start idle; only actual cursor movement should trigger a glance.
+    lastCursorPoint = { x: cursor.x, y: cursor.y };
+    lastCursorMoveAt = 0;
+  } else if (
+    Math.hypot(cursor.x - lastCursorPoint.x, cursor.y - lastCursorPoint.y) >=
+    GAZE_MOVE_EPSILON_PX
+  ) {
+    lastCursorPoint = { x: cursor.x, y: cursor.y };
+    lastCursorMoveAt = now;
+  }
+
+  if (now - lastCursorMoveAt >= GAZE_IDLE_DELAY_MS) {
+    sendGaze(null);
+    return;
+  }
+
+  const dx = cursor.x - originX;
+  const dy = cursor.y - originY;
+  if (Math.hypot(dx, dy) < GAZE_DEAD_ZONE_PX) {
+    sendGaze(null);
+    return;
+  }
+
+  const degrees = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  const normalized = (degrees + 360) % 360;
+  const index =
+    Math.round(normalized / LOOK_ANGLE_STEP) % LOOK_ANGLES.length;
+  sendGaze(index);
 }
 
 function setPetScale(scale: number): { scale: number } {
@@ -713,7 +801,10 @@ if (!gotLock) {
     settings = loadSettings();
     registerIpc();
     createWindow();
-    mousePoll = setInterval(updateMousePassthrough, 50);
+    mousePoll = setInterval(() => {
+      updateMousePassthrough();
+      updateGaze();
+    }, 50);
     mousePoll.unref?.();
 
     try {

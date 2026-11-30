@@ -413,6 +413,7 @@ export interface PetActionState {
 }
 
 export interface PetScriptStep {
+  /** Resolved action; bubble-only steps normalize to "idle". */
   action_id: string;
   /** Set when the step was written as a semantic event rather than an action. */
   event_type?: CompanionEventType;

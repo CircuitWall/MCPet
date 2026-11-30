@@ -132,8 +132,19 @@ function parseScriptStep(
   const raw = value as Record<string, unknown>;
   const hasAction = raw.action_id !== undefined;
   const hasEvent = raw.event_type !== undefined;
-  if (hasAction === hasEvent) {
-    throw new Error(`${prefix} needs exactly one of action_id or event_type`);
+  if (hasAction && hasEvent) {
+    throw new Error(`${prefix} needs at most one of action_id or event_type`);
+  }
+
+  if (raw.message !== undefined && typeof raw.message !== "string") {
+    throw new Error(`${prefix}.message must be a string`);
+  }
+  const message = typeof raw.message === "string" ? raw.message.trim() : "";
+  if (message.length > 280) {
+    throw new Error(`${prefix}.message must be at most 280 characters`);
+  }
+  if (!hasAction && !hasEvent && !message) {
+    throw new Error(`${prefix} needs action_id, event_type, or message`);
   }
 
   let actionId: string;
@@ -146,26 +157,21 @@ function parseScriptStep(
     }
     eventType = raw.event_type;
     actionId = EVENT_TO_ACTION[eventType];
-  } else {
+  } else if (hasAction) {
     if (typeof raw.action_id !== "string" || !actions.has(raw.action_id)) {
       throw new Error(
         `${prefix}.action_id must be one of: ${[...actions.keys()].join(", ")}`,
       );
     }
     actionId = raw.action_id;
+  } else {
+    // Bubble-only step: hold idle for the step duration.
+    actionId = "idle";
   }
 
   const action = actions.get(actionId);
   if (!action) {
     throw new Error(`${prefix} resolves to an action the active pet does not provide`);
-  }
-
-  if (raw.message !== undefined && typeof raw.message !== "string") {
-    throw new Error(`${prefix}.message must be a string`);
-  }
-  const message = typeof raw.message === "string" ? raw.message.trim() : "";
-  if (message.length > 280) {
-    throw new Error(`${prefix}.message must be at most 280 characters`);
   }
 
   const duration = parseActionDuration(raw.duration_ms, `${prefix}.duration_ms`) ?? action.cycle_ms;

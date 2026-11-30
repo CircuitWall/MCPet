@@ -25,6 +25,7 @@ export interface JarelaPetApi {
   onNotification(
     callback: (notification: PetNotification | null) => void,
   ): () => void;
+  onGaze(callback: (index: number | null) => void): () => void;
   chooseNotification(
     notificationId: string,
     choiceId: string,

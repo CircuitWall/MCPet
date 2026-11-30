@@ -7,7 +7,7 @@
     "width": 192,
     "height": 208,
     "columns": 8,
-    "rows": 9
+    "rows": 11
   },
   "animations": {
     "move_right": {
@@ -49,5 +49,6 @@
       "fps": 8,
       "loop": true
     }
-  }
+  },
+  "spriteVersionNumber": 2
 }

@@ -1,0 +1,64 @@
+{
+  "hello": {
+    "description": "Greeting: wave, say hi, settle.",
+    "loop": false,
+    "steps": [
+      { "action_id": "waving", "duration_ms": 1200 },
+      { "message": "hi! 🐾", "duration_ms": 1800, "message_ttl_ms": 1800 },
+      { "action_id": "idle", "duration_ms": 600 }
+    ]
+  },
+  "celebrate": {
+    "description": "Win: custom celebrate, cheer, then dance.",
+    "loop": false,
+    "steps": [
+      { "action_id": "celebrate", "duration_ms": 1400 },
+      { "action_id": "jumping", "message": "we did it! 🎉", "duration_ms": 1200, "message_ttl_ms": 2400 },
+      { "action_id": "dance", "duration_ms": 2400 },
+      { "action_id": "idle", "duration_ms": 600 }
+    ]
+  },
+  "sad": {
+    "description": "Failure: custom sad with a short apology.",
+    "loop": false,
+    "steps": [
+      { "action_id": "sad", "message": "oops. that broke 🥺", "duration_ms": 2000, "message_ttl_ms": 2600 },
+      { "action_id": "idle", "duration_ms": 600 }
+    ]
+  },
+  "think": {
+    "description": "Working: think loop for a while, then quiet idle.",
+    "loop": false,
+    "steps": [
+      { "action_id": "review", "duration_ms": 2000 },
+      { "action_id": "running", "duration_ms": 2000 },
+      { "action_id": "idle", "duration_ms": 800 }
+    ]
+  },
+  "waiting": {
+    "description": "Blocked or waiting on a human.",
+    "loop": false,
+    "steps": [
+      { "action_id": "waiting", "message": "waiting on you ~", "duration_ms": 2400, "message_ttl_ms": 3000 },
+      { "action_id": "idle", "duration_ms": 600 }
+    ]
+  },
+  "bounce": {
+    "description": "Idle fidget: custom bounce, twice.",
+    "loop": false,
+    "steps": [
+      { "action_id": "bounce", "duration_ms": 700 },
+      { "action_id": "idle", "duration_ms": 200 },
+      { "action_id": "bounce", "duration_ms": 700 },
+      { "action_id": "idle", "duration_ms": 600 }
+    ]
+  },
+  "patrol": {
+    "description": "Restless: drift right, drift left, repeat. Loop with `run patrol` after setting loop true.",
+    "loop": false,
+    "steps": [
+      { "action_id": "move_right", "duration_ms": 1600 },
+      { "action_id": "move_left", "duration_ms": 1600 }
+    ]
+  }
+}

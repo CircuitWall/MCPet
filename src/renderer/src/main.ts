@@ -54,6 +54,7 @@ let activeNotification: PetNotification | null = null;
 let petClickTimer: number | null = null;
 let lookIndex: number | null = null;
 let lookTimer: number | null = null;
+let autoLookIndex: number | null = null;
 let actionRate = 1;
 let actionStartedAt: number | null = null;
 let actionDurationMs: number | null = null;
@@ -120,12 +121,29 @@ function currentAnimation(): PetAnimationInfo {
   return animationFor(currentAction) ?? animations.idle;
 }
 
+function canAutoGaze(): boolean {
+  return (
+    autoLookIndex !== null &&
+    supportsLookDirections() &&
+    !traveling &&
+    dragging === null &&
+    actionEndsAt === null &&
+    currentAction === "idle"
+  );
+}
+
+function effectiveLookIndex(): number | null {
+  if (lookIndex !== null) return lookIndex;
+  return canAutoGaze() ? autoLookIndex : null;
+}
+
 function drawFrame(): void {
   ctx.clearRect(0, 0, frameSpec.width, frameSpec.height);
 
-  if (lookIndex !== null) {
-    const row = lookIndex < 8 ? 9 : 10;
-    drawSpriteIndex(row * frameSpec.columns + (lookIndex % 8));
+  const look = effectiveLookIndex();
+  if (look !== null) {
+    const row = look < 8 ? 9 : 10;
+    drawSpriteIndex(row * frameSpec.columns + (look % 8));
     return;
   }
 
@@ -136,7 +154,7 @@ function drawFrame(): void {
 }
 
 function tick(now: number): void {
-  if (lookIndex === null) {
+  if (effectiveLookIndex() === null) {
     if (actionEndsAt !== null && now >= actionEndsAt) {
       setAction("idle");
     } else {
@@ -638,6 +656,7 @@ window.jarelaPet.onCommand(({ id, command, payload }) => {
       const now = performance.now();
       const remainingMs =
         actionEndsAt === null ? null : Math.max(0, Math.round(actionEndsAt - now));
+      const look = effectiveLookIndex();
       sendResult({
         id,
         ok: true,
@@ -653,7 +672,7 @@ window.jarelaPet.onCommand(({ id, command, payload }) => {
             remaining_ms: remainingMs,
           },
           bubble: bubble.classList.contains("hidden") ? null : bubbleText.textContent,
-          lookAngle: lookIndex === null ? null : lookIndex * LOOK_ANGLE_STEP,
+          lookAngle: look === null ? null : look * LOOK_ANGLE_STEP,
           pet: activePet,
         },
       });
@@ -679,6 +698,19 @@ window.jarelaPet.onSettingsChanged((next) => {
 window.jarelaPet.onNotification((notification) => {
   if (notification) showNotification(notification);
   else if (activeNotification) hideBubble();
+});
+
+window.jarelaPet.onGaze((index) => {
+  const next =
+    typeof index === "number" &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < LOOK_ANGLES.length
+      ? index
+      : null;
+  if (next === autoLookIndex) return;
+  autoLookIndex = next;
+  drawFrame();
 });
 
 async function start(): Promise<void> {

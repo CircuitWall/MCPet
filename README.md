@@ -10,6 +10,8 @@ it without an LLM turn in the pet itself.
 - Sprite animation using the Codex/OpenPet atlas format:
   8 columns, 192x208 cells, 9 rows (V1) or 11 rows (V2), plus optional
   `frame` grids and named `animations` action sets from `pet.json`.
+- V2 pets follow the mouse cursor with their look-direction cells while it
+  moves, then settle back to idle.
 - Speech bubbles.
 - Click hooks: clicking the pet or a bubble can open Jarela.
 - Drag to move the window; the pet runs in the drag direction and idles when
@@ -174,7 +176,7 @@ Call pet_status, then pet_act with action_id "waving", then pet_say with
 | `pet_status` | none | App running, active pet, current action with duration/remaining time, running script with step and progress, look angle, window position, movement target, bubble text |
 | `pet_actions` | none | Action IDs (standard rows plus `pet.json` action sets), descriptions, frame durations, `cycle_ms` / `default_duration_ms`, and look-direction support |
 | `pet_act` | `{ action_id, duration_ms? }` | Play an animation by ID from `pet_actions`; with `duration_ms` it plays until that time elapses, otherwise one cycle for one-shot actions and until stopped for looping action sets |
-| `pet_look` | `{ angle, ttl_ms? }` | Point the gaze on V2 packs; 0° = up, clockwise, snapped to 22.5° |
+| `pet_look` | `{ angle, ttl_ms? }` | Override the gaze on V2 packs; 0° = up, clockwise, snapped to 22.5°. Automatic cursor gaze resumes when the TTL expires or another action runs |
 | `pet_move` | `{ x, y, speed? }` | Move the sprite center to `x`, `y` (clamped to the work area). With `speed` (10-5000 px/s) the pet runs smoothly and idles on arrival; without it, jumps instantly |
 | `pet_stop` | none | Cancel script and movement, stop the animation, hide the bubble, return to idle |
 | `pet_scale` | `{ scale }` | Set the size multiplier (0.5-3); the window resizes to fit |
@@ -209,11 +211,20 @@ looping action sets keep playing until `pet_stop` or another action.
 ```
 
 Each step needs exactly one of `action_id` or `event_type` (the semantic event
-maps to its action). `duration_ms` defaults to the action's animation cycle;
-`message_ttl_ms` defaults to the step duration, capped at 60 seconds. Up to 50
-steps are allowed. `loop: true` repeats until stopped. Starting a script
-cancels the previous one; `pet_stop`, `pet_act`, `pet_event`, `pet_look`, and
-`pet_move` also cancel a running script.
+maps to its action). A step may also include `message`; the bubble appears as
+the action starts, so speaking and acting happen together. A step with only a
+message is a bubble-only step: it holds idle for the step duration and shows
+the bubble. For example:
+
+```json
+{ "message": "Just a bubble.", "duration_ms": 1200 }
+```
+
+`duration_ms` defaults to the action's animation cycle; `message_ttl_ms`
+defaults to the step duration, capped at 60 seconds. Up to 50 steps are
+allowed. `loop: true` repeats until stopped. Starting a script cancels the
+previous one; `pet_stop`, `pet_act`, `pet_event`, `pet_look`, and `pet_move`
+also cancel a running script.
 
 `pet_status` reflects the live state:
 
@@ -281,9 +292,9 @@ Settings live in `config.json` beside `runtime.json`:
 Installed pets live under `src/renderer/public/pets/<id>/`:
 
 ```text
-placeholder/   # starter SVG cat
-pikachu/       # imported 1536x1872 WebP atlas
-claude/        # imported 1536x1872 WebP atlas
+placeholder/   # starter SVG cat, V1
+pikachu/       # imported 1536x1872 WebP atlas, V1
+claude/        # imported 1536x2288 WebP atlas, V2 with gaze rows
 ```
 
 Each pack is:
@@ -315,10 +326,11 @@ spritesheet.webp   # or spritesheet.svg / spritesheet.png
 
 The renderer loads the active pack from its `pet.json` (validated by the main
 process) and uses `spritesheetPath` for the image. `spriteVersionNumber: 2`
-enables the 8x11 V2 atlas and its look-direction rows used by `pet_look`; rows
-0-8 are shared with V1. The bundled packs are V1 (9 rows), so `pet_look`
-reports unsupported until you add a V2 atlas. Switch packs from the
-right-click **Pet** menu, or set `activePetId` in `config.json` and restart.
+enables the 8x11 V2 atlas and its 16 look-direction cells; rows 0-8 are shared
+with V1. Claude is V2 and follows the cursor automatically while idle. Pikachu
+and the placeholder pack are V1 (9 rows), so `pet_look` reports unsupported for
+them. Switch packs from the right-click **Pet** menu, or set `activePetId` in
+`config.json` and restart.
 
 ### Action sets
 
@@ -343,12 +355,20 @@ indices are invalid is skipped, so the app falls back to another installed
 pack. `pet_actions` reports the resolved action set over MCP.
 
 The Claude pack declares `move_right`, `move_left`, `wave`, `bounce`, `sad`,
-`celebrate`, and `dance` over its existing 8x9 atlas. Its `celebrate` set jumps
+`celebrate`, and `dance` over its animation rows. Its `celebrate` set jumps
 first and then waves; `dance` loops the same sequence.
 
-Automatic mouse-following gaze is not implemented. V2 look rows can be driven
-with `pet_look`, but the bundled atlases are V1 and have no eye-direction
-frames.
+### Gaze
+
+On a V2 pack, the pet's eyes follow the global mouse cursor while it moves.
+The vector from the pet's face to the cursor is quantized to the same 16
+22.5-degree directions as `pet_look`; there is a small dead zone over the face
+that returns to the idle animation. A glance holds for about 1.2 seconds after
+the cursor stops, then the pet returns to idle until the cursor moves again.
+Gaze is suspended during actions, drags, and smooth movement, and resumes when
+the pet returns to idle. `pet_look` overrides the automatic gaze; the override
+lasts until `ttl_ms` elapses or another action runs. The control API reports
+the visible angle as `status.lookAngle`.
 
 The Pikachu and Claude packs are local test assets. Their character art is
 not covered by this repository's license and should not be redistributed
@@ -384,8 +404,7 @@ Rows follow the standard layout:
 
 - Hot reload / rescan when a new pet pack or `pet.json` action set is added
   while the app is running.
-- Idle Activities (optional one-shot strips from the OpenPets spec) and
-  automatic cursor-following gaze; gaze currently requires `pet_look`.
+- Idle Activities (optional one-shot strips from the OpenPets spec).
 - Per-pack scale/offset and hit actions.
 - Pixel-level alpha hit-testing inside the transparent parts of a sprite cell.
 - Tray icon and start-at-login.
