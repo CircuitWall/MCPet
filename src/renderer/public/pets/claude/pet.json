@@ -1,0 +1,53 @@
+{
+  "id": "claude",
+  "displayName": "Claude",
+  "description": "A tiny orange blocky digital pet with stubby side arms, short legs, and a variety of cute expressions and poses in pixel-art style.",
+  "spritesheetPath": "spritesheet.webp",
+  "frame": {
+    "width": 192,
+    "height": 208,
+    "columns": 8,
+    "rows": 9
+  },
+  "animations": {
+    "move_right": {
+      "frames": [8, 9, 10, 11, 12, 13, 14, 15],
+      "fps": 8,
+      "loop": true
+    },
+    "move_left": {
+      "frames": [16, 17, 18, 19, 20, 21, 22, 23],
+      "fps": 8,
+      "loop": true
+    },
+    "wave": {
+      "frames": [24, 25, 26, 27],
+      "fps": 8,
+      "loop": false,
+      "fallback": "idle"
+    },
+    "bounce": {
+      "frames": [32, 33, 34, 35, 36],
+      "fps": 8,
+      "loop": false,
+      "fallback": "idle"
+    },
+    "sad": {
+      "frames": [40, 41, 42, 43, 44, 45, 46, 47],
+      "fps": 8,
+      "loop": false,
+      "fallback": "idle"
+    },
+    "celebrate": {
+      "frames": [32, 33, 34, 35, 36, 24, 25, 26, 27],
+      "fps": 8,
+      "loop": false,
+      "fallback": "idle"
+    },
+    "dance": {
+      "frames": [32, 33, 34, 35, 36, 24, 25, 26, 27],
+      "fps": 8,
+      "loop": true
+    }
+  }
+}

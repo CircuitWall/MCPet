@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1872" viewBox="0 0 1536 1872">
+  <defs>
+    <g id="cat">
+      <ellipse cx="96" cy="192" rx="42" ry="7" fill="rgba(15,23,42,0.08)" />
+      <ellipse cx="96" cy="158" rx="52" ry="33" fill="#e8a87c" />
+      <circle cx="96" cy="98" r="47" fill="#f2b98c" />
+      <path d="M58 62 L48 16 L88 48 Z" fill="#f2b98c" />
+      <path d="M134 62 L144 16 L104 48 Z" fill="#f2b98c" />
+      <path d="M64 56 L60 30 L82 50 Z" fill="#f7d6c4" />
+      <path d="M128 56 L132 30 L110 50 Z" fill="#f7d6c4" />
+      <circle cx="80" cy="96" r="6" fill="#3a2a2a" />
+      <circle cx="112" cy="96" r="6" fill="#3a2a2a" />
+      <path d="M88 110 Q96 118 104 110" stroke="#3a2a2a" stroke-width="3" fill="none" stroke-linecap="round" />
+      <path d="M96 105 L96 111" stroke="#3a2a2a" stroke-width="3" stroke-linecap="round" />
+      <path d="M140 154 Q168 132 152 112" stroke="#e8a87c" stroke-width="11" fill="none" stroke-linecap="round" />
+    </g>
+    <pattern id="pet-cell" width="192" height="208" patternUnits="userSpaceOnUse">
+      <use href="#cat" />
+    </pattern>
+  </defs>
+  <rect width="1536" height="1872" fill="url(#pet-cell)" />
+</svg>

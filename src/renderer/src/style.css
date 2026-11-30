@@ -1,0 +1,111 @@
+:root {
+  --pet-scale: 1.5;
+  --cell-width: 192px;
+  --cell-height: 208px;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  user-select: none;
+}
+
+#app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--cell-height) * var(--pet-scale) + 14px);
+  transform: translateX(-50%);
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: 150px;
+  overflow: hidden;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 14px;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.bubble-title {
+  margin-bottom: 4px;
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.bubble-text {
+  white-space: pre-wrap;
+}
+
+.bubble-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.bubble-choice {
+  padding: 4px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #0f172a;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bubble-choice:hover {
+  background: #e2e8f0;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: #ffffff;
+  transform: translateX(-50%) rotate(45deg);
+  border-radius: 2px;
+}
+
+.bubble.hidden {
+  display: none;
+}
+
+.pet-hit {
+  width: calc(var(--cell-width) * var(--pet-scale));
+  height: calc(var(--cell-height) * var(--pet-scale));
+  cursor: grab;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.pet-hit.dragging {
+  cursor: grabbing;
+}
+
+#sprite {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
