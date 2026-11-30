@@ -115,9 +115,19 @@ export interface PetFrameSpec {
   rows: number;
 }
 
+export interface PetAnimationCell {
+  /** Zero-based atlas column. */
+  x: number;
+  /** Zero-based atlas row. */
+  y: number;
+}
+
 export interface PetAnimationSpec {
-  /** Global sprite indices, row-major across the atlas grid. */
-  frames: number[];
+  /**
+   * Frames as global sprite indices, or as { x, y } atlas cells. Indices are
+   * row-major across the grid; x is the column and y is the row.
+   */
+  frames: Array<number | PetAnimationCell>;
   /** Playback rate for each frame. Defaults to 8, must be > 0 and <= 60. */
   fps?: number;
   /** Defaults to true. Non-looping animations hand off to `fallback`. */
@@ -251,6 +261,107 @@ export const MIN_ACTION_DURATION_MS = 100;
 export const MAX_ACTION_DURATION_MS = 600_000;
 export const MAX_SCRIPT_STEPS = 50;
 
+export const MIN_AWAY_TIMEOUT_MS = 5_000;
+export const MAX_AWAY_TIMEOUT_MS = 3_600_000;
+export const DEFAULT_AWAY_TIMEOUT_MS = 300_000;
+
+export const MIN_HOVER_DELAY_MS = 0;
+export const MAX_HOVER_DELAY_MS = 60_000;
+export const DEFAULT_HOVER_DELAY_MS = 1_500;
+
+export const MIN_APPROACH_RADIUS_PX = 0;
+export const MAX_APPROACH_RADIUS_PX = 2_000;
+export const DEFAULT_APPROACH_RADIUS_PX = 240;
+export const MIN_APPROACH_DISTANCE_PX = 10;
+export const MAX_APPROACH_DISTANCE_PX = 2_000;
+export const DEFAULT_APPROACH_DISTANCE_PX = 60;
+
+export const MAX_IDLE_ACTIVITIES = 16;
+export const MIN_IDLE_ACTIVITY_DELAY_MS = 1_000;
+export const MAX_IDLE_ACTIVITY_DELAY_MS = 86_400_000;
+
+export type IdleActivityWhen = "present" | "away" | "any";
+
+export interface IdleActivityConfig {
+  action: string;
+  minDelayMs: number;
+  maxDelayMs: number;
+  when: IdleActivityWhen;
+  durationMs?: number;
+  message?: string;
+  messageTtlMs?: number;
+}
+
+export interface PetActivityEvent {
+  action: string;
+  durationMs: number;
+  message?: string;
+  messageTtlMs?: number;
+}
+
+export const MAX_SLEEP_RESLEEP_MS = 86_400_000;
+
+export interface SleepScheduleSettings {
+  enabled: boolean;
+  /** Local time in 24-hour HH:MM form. A window may cross midnight. */
+  start: string;
+  /** Local time in 24-hour HH:MM form. Equal to start disables the window. */
+  end: string;
+  /** Idle time after a user interaction before the pet sleeps again. */
+  resleepAfterMs: number;
+}
+
+export const DEFAULT_SLEEP_SCHEDULE: SleepScheduleSettings = {
+  enabled: false,
+  start: "22:00",
+  end: "08:00",
+  resleepAfterMs: 60_000,
+};
+
+export interface PetSleepModeEvent {
+  /** True to enter scheduled sleep; false to wake when the window ends. */
+  active: boolean;
+}
+
+/**
+ * What a user-triggered reaction may do while an action is already playing.
+ *
+ * - `suppress`: drop it until the pet is idle again.
+ * - `queue`: remember it and play it once the pet is idle.
+ * - `interrupt`: replace the running action immediately.
+ */
+export type DuringActionHoverPolicy = "suppress" | "queue" | "interrupt";
+
+/** Whether an agent action cancels an in-flight approach or leaves it running. */
+export type DuringActionApproachPolicy = "cancel" | "continue";
+
+/**
+ * - `defer`: play the welcome after the running action finishes.
+ * - `suppress`: skip this return greeting.
+ * - `interrupt`: wave immediately.
+ */
+export type DuringActionWelcomePolicy = "defer" | "suppress" | "interrupt";
+
+/**
+ * - `pause`: keep the due activity pending and play it after the current action.
+ * - `suppress`: skip the missed activity and schedule its next occurrence.
+ */
+export type DuringActionIdlePolicy = "pause" | "suppress";
+
+export interface DuringActionSettings {
+  hover: DuringActionHoverPolicy;
+  approach: DuringActionApproachPolicy;
+  welcomeBack: DuringActionWelcomePolicy;
+  idleActivities: DuringActionIdlePolicy;
+}
+
+export const DEFAULT_DURING_ACTION: DuringActionSettings = {
+  hover: "suppress",
+  approach: "cancel",
+  welcomeBack: "defer",
+  idleActivities: "pause",
+};
+
 export const LOOK_ANGLE_STEP = 22.5;
 
 export const LOOK_ANGLES = [
@@ -327,10 +438,57 @@ export interface PetSettings {
   openJarelaOnBubbleClick: boolean;
   alwaysOnTop: boolean;
   jarelaUrl: string;
+  /** Cursor inactivity before the user is considered away, in milliseconds. */
+  awayTimeoutMs: number;
+  /** Bubble text played when the user returns to an idle pet. */
+  welcomeBackMessage: string;
+  /** Action played after resting the cursor on the pet; empty disables it. */
+  hoverAction: string;
+  /** Hover dwell before hoverAction plays; 0 disables it. */
+  hoverDelayMs: number;
+  /** Optional bubble shown with hoverAction; empty disables it. */
+  hoverMessage: string;
+  /** Cursor proximity that triggers a creep toward the cursor; 0 disables it. */
+  approachRadiusPx: number;
+  /** Maximum distance the pet creeps toward the cursor before running home. */
+  approachDistancePx: number;
+  /** Autonomous one-shot activities played while the pet is idle. */
+  idleActivities: IdleActivityConfig[];
+  /** Automatic bedtime window, with wake-on-interaction and re-sleep delay. */
+  sleepSchedule: SleepScheduleSettings;
+  /** How user-triggered reactions behave while another action is playing. */
+  duringAction: DuringActionSettings;
   systemEventsEnabled: boolean;
   systemEventAgentId: string;
   systemEventThreadId: string;
   systemEventTypes: SystemEventType[];
+}
+
+export interface PetUserStatus {
+  away: boolean;
+  /** True while the user is considered present (not away). */
+  atComputer: boolean;
+  /** active = recent input, idle = quiet but present, away = past timeout. */
+  state: "active" | "idle" | "away";
+  /** Milliseconds since the last system-wide mouse or keyboard input. */
+  idleForMs: number;
+  /** Milliseconds since the user was marked away, or null while present. */
+  awayForMs: number | null;
+  awayAfterMs: number;
+}
+
+export interface PetPresenceEvent {
+  away: boolean;
+  /** True on the transition from away back to present. */
+  returned: boolean;
+}
+
+export interface PetHoverEvent {
+  action: string;
+  /** Horizontal leap toward the cursor, in CSS pixels. */
+  jumpX: number;
+  /** Vertical leap toward the cursor (never downward), in CSS pixels. */
+  jumpY: number;
 }
 
 const BLOCKED_LAUNCH_PROTOCOLS = new Set([
@@ -368,6 +526,29 @@ export const DEFAULT_SETTINGS: PetSettings = {
   openJarelaOnBubbleClick: true,
   alwaysOnTop: true,
   jarelaUrl: "http://127.0.0.1:4312",
+  awayTimeoutMs: DEFAULT_AWAY_TIMEOUT_MS,
+  welcomeBackMessage: "welcome back!",
+  hoverAction: "jumping",
+  hoverDelayMs: DEFAULT_HOVER_DELAY_MS,
+  hoverMessage: "boing!",
+  approachRadiusPx: DEFAULT_APPROACH_RADIUS_PX,
+  approachDistancePx: DEFAULT_APPROACH_DISTANCE_PX,
+  idleActivities: [
+    {
+      action: "dance",
+      minDelayMs: 600_000,
+      maxDelayMs: 1_200_000,
+      when: "present",
+    },
+    {
+      action: "bounce",
+      minDelayMs: 300_000,
+      maxDelayMs: 600_000,
+      when: "present",
+    },
+  ],
+  sleepSchedule: { ...DEFAULT_SLEEP_SCHEDULE },
+  duringAction: { ...DEFAULT_DURING_ACTION },
   systemEventsEnabled: false,
   systemEventAgentId: "",
   systemEventThreadId: "",
@@ -462,6 +643,7 @@ export interface PetStatus {
   notification: PetNotification | null;
   script: PetScriptStatus | null;
   systemEvents: SystemEventSubscription;
+  userStatus: PetUserStatus;
 }
 
 export interface PetBootstrap {

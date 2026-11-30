@@ -9,10 +9,10 @@ NODE ?= node
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev build start typecheck check mcp smoke smoke-reconnect clean distclean rebuild
+.PHONY: help install dev build start deploy typecheck check mcp test test-integration smoke smoke-reconnect clean distclean rebuild
 
 help:
-	@$(NODE) -e "console.log(['jarela-pet make targets:', '', '  install     Install npm dependencies', '  dev         Run the app with hot reload', '  build       Build main, preload, and renderer into out/', '  start       Preview the built app', '  typecheck   Type-check TypeScript sources', '  check       Alias for typecheck', '  mcp         Run the stdio MCP bridge in the foreground', '  smoke       Smoke-test the MCP bridge (app must be running)', '  smoke-reconnect  Regression-test MCP reconnect (no app required)', '  clean       Remove build output (out/, dist/, release/)', '  distclean   Remove build output and node_modules', '  rebuild     Clean, then build', '', 'Run make with no target to print this list.'].join('\n'))"
+	@$(NODE) -e "console.log(['jarela-pet make targets:', '', '  install     Install npm dependencies', '  dev         Run the app with hot reload', '  build       Build main, preload, and renderer into out/', '  start       Preview the built app', '  deploy      Typecheck, build, stop the running pet, and start the new build', '  test-integration  Build and run the Windows integration tests', '  typecheck   Type-check TypeScript sources', '  check       Alias for typecheck', '  mcp         Run the stdio MCP bridge in the foreground', '  smoke       Smoke-test the MCP bridge (app must be running)', '  smoke-reconnect  Regression-test MCP reconnect (no app required)', '  clean       Remove build output (out/, dist/, release/)', '  distclean   Remove build output and node_modules', '  rebuild     Clean, then build', '', 'Run make with no target to print this list.'].join('\n'))"
 
 install:
 	$(NPM) install
@@ -26,10 +26,16 @@ build:
 start:
 	$(NPM) run start
 
+deploy:
+	$(NPM) run deploy
+
 typecheck:
 	$(NPM) run typecheck
 
 check: typecheck
+
+test test-integration:
+	$(NPM) run test:integration
 
 mcp:
 	$(NPM) run mcp

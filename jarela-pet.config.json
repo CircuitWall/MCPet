@@ -1,6 +1,47 @@
 {
   "defaultPet": "claude",
   "scale": 0.5,
+  "userStatus": {
+    "awayTimeoutMs": 300000,
+    "welcomeBackMessage": "welcome back!"
+  },
+  "petActions": {
+    "hover": {
+      "action": "jumping",
+      "delayMs": 1500,
+      "message": "boing!"
+    },
+    "approach": {
+      "radiusPx": 1500,
+      "distancePx": 1500
+    },
+    "idleActivities": [
+      {
+        "action": "dance",
+        "minDelayMs": 600000,
+        "maxDelayMs": 1200000,
+        "when": "present"
+      },
+      {
+        "action": "bounce",
+        "minDelayMs": 300000,
+        "maxDelayMs": 600000,
+        "when": "present"
+      }
+    ],
+    "sleepSchedule": {
+      "enabled": true,
+      "start": "22:00",
+      "end": "08:00",
+      "resleepAfterMs": 60000
+    }
+  },
+  "duringAction": {
+    "hover": "suppress",
+    "approach": "cancel",
+    "welcomeBack": "defer",
+    "idleActivities": "pause"
+  },
   "launchUrl": "http://127.0.0.1:4312",
   "openJarelaOnPetClick": true,
   "openJarelaOnPetDoubleClick": false,

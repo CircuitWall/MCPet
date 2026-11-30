@@ -3,10 +3,12 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  powerMonitor,
   shell,
   screen,
 } from "electron";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { loadSettings, runtimeFilePath, saveSettings } from "./config";
 import { startControlApi, type ControlApi } from "./control-api";
 import { SystemEventPipe } from "./jarela-events";
@@ -19,16 +21,22 @@ import {
   DEFAULT_SYSTEM_EVENT_TYPES,
   LOOK_ANGLES,
   LOOK_ANGLE_STEP,
+  MAX_ACTION_DURATION_MS,
+  MIN_ACTION_DURATION_MS,
   describePetActions,
   isHttpUrl,
   isLaunchableUrl,
+  type IdleActivityConfig,
   type NotificationInput,
   type PetActionDescriptor,
   type PetActionState,
+  type PetActivityEvent,
   type PetCommandEnvelope,
   type PetCommandResult,
   type PetNotification,
+  type PetHoverEvent,
   type PetNotificationChoice,
+  type PetPresenceEvent,
   type PetScriptStep,
   type PetSettings,
   type PetStatus,
@@ -54,6 +62,11 @@ interface HitRegions {
   bubble: HitRect | null;
 }
 
+interface ScheduledIdleActivity {
+  config: IdleActivityConfig;
+  nextAt: number;
+}
+
 let mainWindow: BrowserWindow | null = null;
 let settings: PetSettings = { ...DEFAULT_SETTINGS };
 let controlApi: ControlApi | null = null;
@@ -68,10 +81,46 @@ let gazeSentAt = 0;
 let lastCursorPoint: { x: number; y: number } | null = null;
 let lastCursorMoveAt = 0;
 let lookSupportCache: { petId: string; supported: boolean } | null = null;
+let lastUserActivityAt = Date.now();
+let awaySince: number | null = null;
+let hoverActive = false;
+let hoverSince = 0;
+let hoverTriggered = false;
+let approachState: "idle" | "pending" | "out" | "pause" | "back" = "idle";
+let approachArmed = true;
+let approachSince = 0;
+let approachPhaseAt = 0;
+let approachHomeX = 0;
+let approachHomeY = 0;
+let approachCursorX = 0;
+let approachCursorY = 0;
+let approachScared = false;
+let approachStillSince = 0;
+let approachSeenCursorX = 0;
+let approachSeenCursorY = 0;
+let activityTimer: ReturnType<typeof setInterval> | null = null;
+let activitySchedule: ScheduledIdleActivity[] = [];
+let activityCooldownUntil = 0;
+let activityCheckRunning = false;
+let activitySchedulerGeneration = 0;
+let sleepScheduleTimer: ReturnType<typeof setInterval> | null = null;
+let scheduledSleepActive = false;
+let scheduledSleepSince = 0;
+let sleepWakeUntil = 0;
+let sleepScheduleRunning = false;
 
 const GAZE_DEAD_ZONE_PX = 16;
 const GAZE_IDLE_DELAY_MS = 1_200;
 const GAZE_MOVE_EPSILON_PX = 1;
+const APPROACH_DWELL_MS = 700;
+const APPROACH_SPEED = 120;
+const APPROACH_RETURN_SPEED = 800;
+const APPROACH_PAUSE_MS = 600;
+const APPROACH_STOP_SHORT_PX = 50;
+const APPROACH_REARM_PX = 40;
+const APPROACH_SCARE_PX = 10;
+const APPROACH_SETTLE_MS = 1_200;
+const APPROACH_FLEE_SPEED = 1_200;
 
 const bridge = new RendererBridge(() => mainWindow);
 
@@ -257,6 +306,9 @@ function createWindow(): void {
     gazeSentAt = 0;
     lastCursorPoint = null;
     lastCursorMoveAt = 0;
+    cancelApproach();
+    resetHover();
+    scheduledSleepActive = false;
     presentNotification(notificationCenter.snapshot());
   });
   mainWindow.setIgnoreMouseEvents(true);
@@ -268,6 +320,8 @@ function createWindow(): void {
 
   mainWindow.on("closed", () => {
     cancelSmoothMove(false);
+    cancelApproach();
+    resetHover();
     bridge.rejectAll("pet window closed");
     hitRegions = null;
     mousePassthrough = null;
@@ -275,6 +329,9 @@ function createWindow(): void {
     gazeSentAt = 0;
     lastCursorPoint = null;
     lastCursorMoveAt = 0;
+    lastUserActivityAt = Date.now();
+    awaySince = null;
+    scheduledSleepActive = false;
     mainWindow = null;
   });
 
@@ -353,6 +410,8 @@ function resizePetWindow(): void {
 
 function applySettings(next: PetSettings): PetSettings {
   cancelSmoothMove(true);
+  cancelApproach();
+  resetHover();
   const previous = settings;
   settings = saveSettings(next);
   const petWindow = mainWindow;
@@ -378,6 +437,14 @@ function applySettings(next: PetSettings): PetSettings {
     systemEvents.restart();
   }
 
+  if (
+    JSON.stringify(previous.idleActivities) !==
+    JSON.stringify(settings.idleActivities)
+  ) {
+    restartActivityScheduler();
+  }
+
+  void updateSleepSchedule();
   return settings;
 }
 
@@ -439,6 +506,29 @@ async function getStatus(): Promise<PetStatus> {
       threadId: settings.systemEventThreadId,
       eventTypes: settings.systemEventTypes,
     },
+    userStatus: (() => {
+      const now = Date.now();
+      const idleForMs = Math.max(0, now - lastUserActivityAt);
+      const away = awaySince !== null;
+      const idleAfterMs = Math.min(
+        60_000,
+        Math.max(1, Math.round(settings.awayTimeoutMs / 2)),
+      );
+      const state: "active" | "idle" | "away" = away
+        ? "away"
+        : idleForMs >= idleAfterMs
+          ? "idle"
+          : "active";
+      return {
+        away,
+        atComputer: !away,
+        state,
+        idleForMs,
+        awayForMs:
+          awaySince === null ? null : Math.max(0, now - awaySince),
+        awayAfterMs: settings.awayTimeoutMs,
+      };
+    })(),
   };
 }
 
@@ -457,6 +547,701 @@ function petSupportsLook(): boolean {
 
 function getActionCatalog(): PetActionDescriptor[] {
   return describePetActions(getActivePet(settings.activePetId));
+}
+
+function randomActivityDelay(config: IdleActivityConfig): number {
+  const span = Math.max(0, config.maxDelayMs - config.minDelayMs);
+  return config.minDelayMs + Math.random() * span;
+}
+
+function hoverEnabled(): boolean {
+  return Boolean(settings.hoverAction) && settings.hoverDelayMs > 0;
+}
+
+function stopActivityScheduler(): void {
+  activitySchedulerGeneration += 1;
+  if (activityTimer !== null) {
+    clearInterval(activityTimer);
+    activityTimer = null;
+  }
+  activitySchedule = [];
+  activityCooldownUntil = 0;
+  activityCheckRunning = false;
+}
+
+async function rendererIsBusy(): Promise<boolean> {
+  try {
+    const status = (await bridge.send("status", {}, 700)) as {
+      currentAction?: string;
+      action?: { remaining_ms?: number | null };
+    };
+    return (
+      (typeof status.currentAction === "string" &&
+        status.currentAction !== "idle") ||
+      (status.action?.remaining_ms ?? null) !== null
+    );
+  } catch {
+    // If the renderer cannot answer, do not start an activity over it.
+    return true;
+  }
+}
+
+async function checkIdleActivities(): Promise<void> {
+  if (activityCheckRunning) return;
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed() || petWindow.webContents.isLoading()) {
+    return;
+  }
+  const generation = activitySchedulerGeneration;
+  const now = Date.now();
+  if (now < activityCooldownUntil) return;
+
+  const present = awaySince === null;
+  const due = activitySchedule.filter(
+    (entry) =>
+      entry.nextAt <= now &&
+      (entry.config.when === "any" ||
+        (entry.config.when === "present" && present) ||
+        (entry.config.when === "away" && !present)),
+  );
+  if (due.length === 0) return;
+
+  const mainBusy =
+    movingTo !== null ||
+    scriptRunner.snapshot() !== null ||
+    notificationCenter.snapshot() !== null ||
+    (hoverActive && hoverEnabled()) ||
+    approachState !== "idle";
+
+  activityCheckRunning = true;
+  let busy = mainBusy;
+  try {
+    if (!mainBusy) busy = await rendererIsBusy();
+  } finally {
+    activityCheckRunning = false;
+  }
+
+  if (
+    generation !== activitySchedulerGeneration ||
+    petWindow.isDestroyed() ||
+    petWindow.webContents.isLoading() ||
+    settings.idleActivities.length === 0
+  ) {
+    return;
+  }
+
+  if (busy) {
+    // Pause leaves the due activity pending for the next idle tick.
+    // Suppress treats the missed occurrence as skipped and reschedules it.
+    if (settings.duringAction.idleActivities === "suppress") {
+      const rescheduleAt = Date.now();
+      for (const entry of due) {
+        entry.nextAt = rescheduleAt + randomActivityDelay(entry.config);
+      }
+    }
+    return;
+  }
+
+  const entry = due[Math.floor(Math.random() * due.length)];
+  entry.nextAt = Date.now() + randomActivityDelay(entry.config);
+
+  const action = getActionCatalog().find(
+    (candidate) => candidate.id === entry.config.action,
+  );
+  if (!action) return;
+
+  const durationMs = Math.min(
+    MAX_ACTION_DURATION_MS,
+    Math.max(
+      MIN_ACTION_DURATION_MS,
+      entry.config.durationMs ?? action.cycle_ms,
+    ),
+  );
+  const message = entry.config.message;
+  const event: PetActivityEvent = {
+    action: action.id,
+    durationMs,
+    ...(message ? { message } : {}),
+    ...(message && entry.config.messageTtlMs !== undefined
+      ? { messageTtlMs: entry.config.messageTtlMs }
+      : {}),
+  };
+  activityCooldownUntil = Date.now() + durationMs + 3_000;
+  petWindow.webContents.send("pet:activity", event);
+}
+
+function restartActivityScheduler(): void {
+  stopActivityScheduler();
+  if (settings.idleActivities.length === 0) return;
+
+  const now = Date.now();
+  activitySchedule = settings.idleActivities.map((config) => ({
+    config,
+    nextAt: now + randomActivityDelay(config),
+  }));
+  activityTimer = setInterval(() => {
+    void checkIdleActivities();
+  }, 1_000);
+  activityTimer.unref?.();
+}
+
+function clockMinutes(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (
+    !Number.isInteger(hours) ||
+    hours < 0 ||
+    hours > 23 ||
+    !Number.isInteger(minutes) ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+  return hours * 60 + minutes;
+}
+
+function sleepWindowAt(
+  now: Date,
+): { active: boolean; endAt: number } {
+  const start = clockMinutes(settings.sleepSchedule.start);
+  const end = clockMinutes(settings.sleepSchedule.end);
+  if (start === null || end === null || start === end) {
+    return { active: false, endAt: 0 };
+  }
+
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const endHour = Math.floor(end / 60);
+  const endMinute = end % 60;
+  const endAt = (dayOffset: number): number => {
+    const value = new Date(now);
+    value.setDate(value.getDate() + dayOffset);
+    value.setHours(endHour, endMinute, 0, 0);
+    return value.getTime();
+  };
+
+  if (start < end) {
+    return {
+      active: nowMinutes >= start && nowMinutes < end,
+      endAt: nowMinutes >= start && nowMinutes < end ? endAt(0) : 0,
+    };
+  }
+
+  const active = nowMinutes >= start || nowMinutes < end;
+  return {
+    active,
+    endAt: active ? (nowMinutes >= start ? endAt(1) : endAt(0)) : 0,
+  };
+}
+
+function resetSleepIdleTimer(): void {
+  if (!settings.sleepSchedule.enabled) return;
+  const scheduleWindow = sleepWindowAt(new Date());
+  if (!scheduleWindow.active) return;
+  sleepWakeUntil = Date.now() + settings.sleepSchedule.resleepAfterMs;
+}
+
+function markSleepInteraction(): void {
+  resetSleepIdleTimer();
+  scheduledSleepActive = false;
+  scheduledSleepSince = 0;
+}
+
+function stopScheduledSleep(): void {
+  scheduledSleepSince = 0;
+  if (!scheduledSleepActive) return;
+  scheduledSleepActive = false;
+  const petWindow = mainWindow;
+  if (petWindow && !petWindow.isDestroyed()) {
+    petWindow.webContents.send("pet:sleep-mode", { active: false });
+  }
+}
+
+async function rendererState(): Promise<{
+  currentAction: string;
+  remainingMs: number | null;
+} | null> {
+  try {
+    const status = (await bridge.send("status", {}, 700)) as {
+      currentAction?: string;
+      action?: { remaining_ms?: number | null };
+    };
+    return {
+      currentAction:
+        typeof status.currentAction === "string"
+          ? status.currentAction
+          : "idle",
+      remainingMs: status.action?.remaining_ms ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function updateSleepSchedule(): Promise<void> {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed() || petWindow.webContents.isLoading()) {
+    return;
+  }
+
+  const schedule = settings.sleepSchedule;
+  if (
+    !schedule.enabled ||
+    !getActivePet(settings.activePetId).animations.sleep
+  ) {
+    sleepWakeUntil = 0;
+    stopScheduledSleep();
+    return;
+  }
+
+  const window = sleepWindowAt(new Date());
+  if (!window.active) {
+    sleepWakeUntil = 0;
+    stopScheduledSleep();
+    return;
+  }
+
+  if (scheduledSleepActive) {
+    if (Date.now() - scheduledSleepSince < 2_000 || sleepScheduleRunning) return;
+    sleepScheduleRunning = true;
+    let state: Awaited<ReturnType<typeof rendererState>> = null;
+    try {
+      state = await rendererState();
+    } finally {
+      sleepScheduleRunning = false;
+    }
+    if (!state || state.currentAction === "sleep") return;
+    // The renderer missed the sleep event or woke without notifying us.
+    scheduledSleepActive = false;
+    scheduledSleepSince = 0;
+  }
+
+  if (Date.now() < sleepWakeUntil || sleepScheduleRunning) return;
+
+  const mainBusy =
+    movingTo !== null ||
+    scriptRunner.snapshot() !== null ||
+    notificationCenter.snapshot() !== null ||
+    (hoverActive && hoverEnabled()) ||
+    approachState !== "idle";
+  if (mainBusy) return;
+
+  sleepScheduleRunning = true;
+  let state: Awaited<ReturnType<typeof rendererState>> = null;
+  try {
+    state = await rendererState();
+  } finally {
+    sleepScheduleRunning = false;
+  }
+  if (
+    !state ||
+    state.currentAction !== "idle" ||
+    state.remainingMs !== null
+  ) {
+    return;
+  }
+
+  if (
+    !settings.sleepSchedule.enabled ||
+    scheduledSleepActive ||
+    Date.now() < sleepWakeUntil
+  ) {
+    return;
+  }
+  const after = sleepWindowAt(new Date());
+  if (!after.active) return;
+
+  const target = mainWindow;
+  if (!target || target.isDestroyed() || target.webContents.isLoading()) return;
+  scheduledSleepActive = true;
+  scheduledSleepSince = Date.now();
+  target.webContents.send("pet:sleep-mode", { active: true });
+}
+
+function startSleepSchedule(): void {
+  stopSleepSchedule();
+  sleepScheduleTimer = setInterval(() => {
+    void updateSleepSchedule();
+  }, 5_000);
+  sleepScheduleTimer.unref?.();
+  void updateSleepSchedule();
+}
+
+function stopSleepSchedule(): void {
+  if (sleepScheduleTimer !== null) {
+    clearInterval(sleepScheduleTimer);
+    sleepScheduleTimer = null;
+  }
+  scheduledSleepActive = false;
+  scheduledSleepSince = 0;
+  sleepWakeUntil = 0;
+  sleepScheduleRunning = false;
+}
+
+function sendPresence(event: PetPresenceEvent): void {
+  const petWindow = mainWindow;
+  if (petWindow && !petWindow.isDestroyed()) {
+    petWindow.webContents.send("pet:presence", event);
+  }
+}
+
+function updatePresence(): void {
+  const now = Date.now();
+  // System-wide time since the last mouse or keyboard input. This counts
+  // typing in any app, not just cursor movement in the pet window.
+  const idleMs = powerMonitor.getSystemIdleTime() * 1_000;
+  lastUserActivityAt = now - idleMs;
+
+  if (awaySince !== null) {
+    if (idleMs < settings.awayTimeoutMs) {
+      awaySince = null;
+      sendPresence({ away: false, returned: true });
+    }
+    return;
+  }
+
+  if (idleMs >= settings.awayTimeoutMs) {
+    awaySince = now;
+    sendPresence({ away: true, returned: false });
+  }
+}
+
+function resetHover(): void {
+  hoverActive = false;
+  hoverSince = 0;
+  hoverTriggered = false;
+}
+
+function updateHover(): void {
+  const petWindow = mainWindow;
+  const rect = hitRegions?.pet;
+  if (
+    !petWindow ||
+    petWindow.isDestroyed() ||
+    !rect ||
+    approachState !== "idle"
+  ) {
+    resetHover();
+    return;
+  }
+
+  const bounds = petWindow.getBounds();
+  const cursor = screen.getCursorScreenPoint();
+  const centerX = bounds.x + rect.x + rect.width / 2;
+  const centerY = bounds.y + rect.y + rect.height / 2;
+  const inside =
+    cursor.x >= bounds.x + rect.x &&
+    cursor.x <= bounds.x + rect.x + rect.width &&
+    cursor.y >= bounds.y + rect.y &&
+    cursor.y <= bounds.y + rect.y + rect.height;
+
+  if (!inside) {
+    resetHover();
+    return;
+  }
+
+  const now = Date.now();
+  if (!hoverActive) {
+    hoverActive = true;
+    hoverSince = now;
+    hoverTriggered = false;
+  }
+
+  if (
+    !hoverTriggered &&
+    hoverEnabled() &&
+    now - hoverSince >= settings.hoverDelayMs
+  ) {
+    hoverTriggered = true;
+    let jumpX = cursor.x - centerX;
+    // Never leap downward: the pet sits on the window's bottom edge.
+    let jumpY = Math.min(0, cursor.y - centerY);
+    const leapLength = Math.hypot(jumpX, jumpY);
+    if (leapLength > 100) {
+      jumpX = (jumpX / leapLength) * 100;
+      jumpY = (jumpY / leapLength) * 100;
+    }
+    const event: PetHoverEvent = {
+      action: settings.hoverAction,
+      jumpX: Math.round(jumpX),
+      jumpY: Math.round(jumpY),
+    };
+    petWindow.webContents.send("pet:hover", event);
+  }
+}
+
+function cancelApproach(): void {
+  const wasActive = approachState !== "idle";
+  approachState = "idle";
+  approachSince = 0;
+  approachPhaseAt = 0;
+  approachScared = false;
+  // Only an interrupted approach disarms. Loads and settings changes while
+  // idle must not leave the feature stuck off.
+  if (wasActive) approachArmed = false;
+}
+
+function fleeApproach(now: number): void {
+  if (approachState !== "out" && approachState !== "pause") return;
+  approachScared = true;
+  approachState = "back";
+  approachPhaseAt = now;
+  const movement = movePetTo(
+    Math.round(approachHomeX),
+    Math.round(approachHomeY),
+    APPROACH_FLEE_SPEED,
+  );
+  if (!movement.moving) approachState = "idle";
+}
+
+function startApproachSegment(
+  cursorX: number,
+  cursorY: number,
+  currentX: number,
+  currentY: number,
+): void {
+  approachCursorX = cursorX;
+  approachCursorY = cursorY;
+
+  const dx = cursorX - currentX;
+  const dy = cursorY - currentY;
+  const distance = Math.hypot(dx, dy);
+  const homeDistance = Math.hypot(
+    currentX - approachHomeX,
+    currentY - approachHomeY,
+  );
+  const remaining = Math.max(
+    0,
+    settings.approachDistancePx - homeDistance,
+  );
+
+  if (distance <= APPROACH_STOP_SHORT_PX || remaining < 10) {
+    approachState = "pause";
+    approachPhaseAt = Date.now();
+    return;
+  }
+
+  const travel = Math.min(remaining, distance - APPROACH_STOP_SHORT_PX);
+  const targetX = currentX + (dx / distance) * travel;
+  const targetY = currentY + (dy / distance) * travel;
+  // Short creeps stay slow; long approaches finish in roughly five seconds.
+  const approachSpeed = Math.min(600, Math.max(APPROACH_SPEED, travel / 5));
+  const movement = movePetTo(
+    Math.round(targetX),
+    Math.round(targetY),
+    Math.round(approachSpeed),
+  );
+  if (!movement.moving) {
+    approachState = "pause";
+    approachPhaseAt = Date.now();
+    return;
+  }
+
+  approachState = "out";
+  approachPhaseAt = Date.now();
+}
+
+function advanceApproach(
+  now: number,
+  cursorX: number,
+  cursorY: number,
+): void {
+  if (approachState === "idle" || approachState === "pending") return;
+
+  const startled =
+    Math.hypot(cursorX - approachCursorX, cursorY - approachCursorY) >=
+    APPROACH_SCARE_PX;
+
+  if (approachState === "out") {
+    if (startled) {
+      fleeApproach(now);
+      return;
+    }
+    if (movingTo !== null) return;
+    approachState = "pause";
+    approachPhaseAt = now;
+    return;
+  }
+
+  if (approachState === "pause") {
+    if (startled) {
+      fleeApproach(now);
+      return;
+    }
+    if (now - approachPhaseAt >= APPROACH_PAUSE_MS) {
+      approachState = "back";
+      approachPhaseAt = now;
+      const movement = movePetTo(
+        Math.round(approachHomeX),
+        Math.round(approachHomeY),
+        APPROACH_RETURN_SPEED,
+      );
+      if (!movement.moving) approachState = "idle";
+    }
+    return;
+  }
+
+  if (approachState === "back") {
+    if (movingTo === null) {
+      approachState = "idle";
+      approachPhaseAt = 0;
+    }
+  }
+}
+
+async function beginApproach(
+  cursorX: number,
+  cursorY: number,
+  distance: number,
+  homeX: number,
+  homeY: number,
+): Promise<void> {
+  if (approachState !== "idle") return;
+  approachState = "pending";
+
+  if (movingTo !== null || scriptRunner.snapshot() !== null) {
+    approachState = "idle";
+    return;
+  }
+
+  let status: {
+    currentAction?: string;
+    action?: { remaining_ms?: number | null };
+  };
+  try {
+    status = (await bridge.send("status", {}, 700)) as typeof status;
+  } catch {
+    approachState = "idle";
+    return;
+  }
+
+  if (approachState !== "pending") return;
+  if (
+    status.currentAction !== "idle" ||
+    (status.action?.remaining_ms ?? null) !== null
+  ) {
+    approachState = "idle";
+    return;
+  }
+
+  if (distance <= APPROACH_STOP_SHORT_PX) {
+    approachState = "idle";
+    return;
+  }
+
+  resetHover();
+
+  approachHomeX = homeX;
+  approachHomeY = homeY;
+  approachScared = false;
+  startApproachSegment(cursorX, cursorY, homeX, homeY);
+}
+
+function updateApproach(): void {
+  const now = Date.now();
+  const petWindow = mainWindow;
+  const rect = hitRegions?.pet;
+  if (!petWindow || petWindow.isDestroyed() || !rect) {
+    if (approachState !== "idle") cancelApproach();
+    approachSince = 0;
+    return;
+  }
+
+  if (settings.approachRadiusPx <= 0) {
+    if (approachState !== "idle") cancelApproach();
+    approachSince = 0;
+    return;
+  }
+
+  const bounds = petWindow.getBounds();
+  const cursor = screen.getCursorScreenPoint();
+  const centerX = bounds.x + rect.x + rect.width / 2;
+  const centerY = bounds.y + rect.y + rect.height / 2;
+
+  const insidePet =
+    cursor.x >= bounds.x + rect.x &&
+    cursor.x <= bounds.x + rect.x + rect.width &&
+    cursor.y >= bounds.y + rect.y &&
+    cursor.y <= bounds.y + rect.y + rect.height;
+  const inHoverZone =
+    Math.abs(cursor.x - centerX) <= rect.width * 0.25 &&
+    Math.abs(cursor.y - centerY) <= rect.height * 0.25;
+
+  if (inHoverZone) {
+    // The cursor landed on the pet's face: abandon any creep/return and let
+    // the hover reaction take over.
+    if (approachState !== "idle") {
+      cancelApproach();
+      cancelSmoothMove(true);
+    }
+    approachSince = 0;
+    return;
+  }
+
+  if (approachStillSince === 0) {
+    approachSeenCursorX = cursor.x;
+    approachSeenCursorY = cursor.y;
+    approachStillSince = now;
+  } else if (
+    Math.hypot(
+      cursor.x - approachSeenCursorX,
+      cursor.y - approachSeenCursorY,
+    ) >= 2
+  ) {
+    approachSeenCursorX = cursor.x;
+    approachSeenCursorY = cursor.y;
+    approachStillSince = now;
+  }
+
+  advanceApproach(now, cursor.x, cursor.y);
+
+  const dx = cursor.x - centerX;
+  const dy = cursor.y - centerY;
+  const distance = Math.hypot(dx, dy);
+
+  if (distance > settings.approachRadiusPx) {
+    approachArmed = true;
+    approachScared = false;
+    approachSince = 0;
+    return;
+  }
+  if (approachState === "idle" && !approachArmed) {
+    // After a scare, wait for the cursor to settle before cautiously trying
+    // again. After a normal approach, any fresh cursor movement re-arms.
+    if (approachScared) {
+      if (now - approachStillSince >= APPROACH_SETTLE_MS) {
+        approachArmed = true;
+        approachScared = false;
+        approachSince = 0;
+      }
+    } else {
+      const moved = Math.hypot(
+        cursor.x - approachCursorX,
+        cursor.y - approachCursorY,
+      );
+      if (moved >= APPROACH_REARM_PX) {
+        approachArmed = true;
+        approachSince = 0;
+      }
+    }
+  }
+  if (insidePet) {
+    approachSince = 0;
+    return;
+  }
+  if (approachState !== "idle" || !approachArmed) return;
+
+  if (approachSince === 0) {
+    approachSince = now;
+    return;
+  }
+  if (now - approachSince < APPROACH_DWELL_MS) return;
+
+  approachArmed = false;
+  approachSince = 0;
+  void beginApproach(cursor.x, cursor.y, distance, centerX, centerY);
 }
 
 function sendGaze(index: number | null): void {
@@ -708,6 +1493,9 @@ function registerIpc(): void {
   );
 
   ipcMain.handle("pet:move-by", (_event, delta: { dx?: number; dy?: number }) => {
+    markSleepInteraction();
+    cancelApproach();
+    resetHover();
     cancelSmoothMove(true);
     if (!mainWindow) return;
     const dx = Number(delta?.dx);
@@ -719,6 +1507,14 @@ function registerIpc(): void {
 
   ipcMain.on("pet:quit", () => {
     app.quit();
+  });
+
+  ipcMain.on("pet:sleep-interaction", () => {
+    resetSleepIdleTimer();
+  });
+
+  ipcMain.on("pet:sleep-wake", () => {
+    markSleepInteraction();
   });
 
   ipcMain.on("pet:set-hit-regions", (_event, value: unknown) => {
@@ -772,6 +1568,15 @@ async function handleCommand(
   if (!mainWindow || mainWindow.isDestroyed()) {
     throw new Error("pet window is not running");
   }
+  if (
+    command === "act" ||
+    command === "look" ||
+    command === "travel" ||
+    command === "stop"
+  ) {
+    if (settings.duringAction.approach === "cancel") cancelApproach();
+    resetHover();
+  }
   return bridge.send(command, payload);
 }
 
@@ -788,10 +1593,77 @@ async function playScriptStep(step: PetScriptStep, signal: AbortSignal): Promise
   });
 }
 
+const INSTANCE_LOCK_NAME = "instance.lock";
+
+function instanceLockPath(): string {
+  const override = process.env["JARELA_PET_INSTANCE_LOCK"]?.trim();
+  if (override) return override;
+  return join(app.getPath("appData"), "jarela-pet", INSTANCE_LOCK_NAME);
+}
+
+function releaseInstanceLock(): void {
+  try {
+    const lockPath = instanceLockPath();
+    const owner = Number.parseInt(readFileSync(lockPath, "utf8").trim(), 10);
+    if (owner === process.pid) unlinkSync(lockPath);
+  } catch {
+    // No lock, unreadable lock, or another process owns it.
+  }
+}
+
+/**
+ * Electron's single-instance lock is scoped to the userData directory, so a
+ * launch with a different --user-data-dir could start a second pet. This
+ * process-wide lock in the shared appData directory closes that hole.
+ */
+function acquireInstanceFileLock(): boolean {
+  const lockPath = instanceLockPath();
+  try {
+    mkdirSync(dirname(lockPath), { recursive: true });
+    writeFileSync(lockPath, `${process.pid}\n`, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+  }
+
+  try {
+    const owner = Number.parseInt(readFileSync(lockPath, "utf8").trim(), 10);
+    if (Number.isInteger(owner) && owner > 0 && owner !== process.pid) {
+      let alive = true;
+      try {
+        process.kill(owner, 0);
+      } catch (error) {
+        alive = (error as NodeJS.ErrnoException).code === "EPERM";
+      }
+      if (alive) return false;
+    }
+  } catch {
+    // Malformed lock: treat as stale and replace it.
+  }
+
+  try {
+    unlinkSync(lockPath);
+  } catch {
+    return false;
+  }
+
+  try {
+    writeFileSync(lockPath, `${process.pid}\n`, { flag: "wx" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+process.on("exit", releaseInstanceLock);
+
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+const gotFileLock = gotLock && acquireInstanceFileLock();
+if (!gotLock || !gotFileLock) {
+  if (gotLock) app.releaseSingleInstanceLock();
   app.quit();
 } else {
+  app.on("will-quit", releaseInstanceLock);
   app.on("second-instance", () => {
     mainWindow?.showInactive();
   });
@@ -801,9 +1673,14 @@ if (!gotLock) {
     settings = loadSettings();
     registerIpc();
     createWindow();
+    restartActivityScheduler();
+    startSleepSchedule();
     mousePoll = setInterval(() => {
       updateMousePassthrough();
+      updatePresence();
       updateGaze();
+      updateHover();
+      updateApproach();
     }, 50);
     mousePoll.unref?.();
 
@@ -812,7 +1689,10 @@ if (!gotLock) {
         {
           getStatus,
           dispatch: handleCommand,
-          moveTo: movePetTo,
+          moveTo: (x, y, speed) => {
+            cancelApproach();
+            return movePetTo(x, y, speed);
+          },
           stopMove: stopSmoothMove,
           startScript: (input) => scriptRunner.start(input),
           cancelScript: () => scriptRunner.cancel(),
@@ -847,6 +1727,8 @@ if (!gotLock) {
     }
     cancelSmoothMove(false);
     scriptRunner.cancel();
+    stopActivityScheduler();
+    stopSleepSchedule();
     systemEvents.stop();
     controlApi?.close();
     controlApi = null;

@@ -270,7 +270,7 @@ const server = new McpServer({ name: MCP_CONFIG.serverName, version: "0.1.0" });
 
 server.tool(
   "pet_status",
-  "Report whether the Jarela Pet app is running, which pet is active, and what it is doing. Includes the current action with its duration and time remaining, and the running script (step index, current step, message, and progress) when one is active. Call this first if you are unsure the pet is available.",
+  "Report whether the Jarela Pet app is running, which pet is active, and what it is doing. Includes the current action with its duration and time remaining, and the running script (step index, current step, message, and progress) when one is active. Also reports user status based on system-wide mouse and keyboard activity: userStatus.atComputer, userStatus.state (active/idle/away), userStatus.idleForMs, and the away timeout. Call this first if you are unsure the pet is available.",
   {},
   { readOnlyHint: true, idempotentHint: true },
   async () => tool(() => request("/api/status")),

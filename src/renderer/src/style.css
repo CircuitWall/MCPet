@@ -104,6 +104,33 @@ body {
   cursor: grabbing;
 }
 
+@keyframes pet-hop {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35% {
+    transform: translate(
+        calc(var(--leap-x, 0px) * 0.6),
+        calc(var(--leap-y, 0px) * 0.6)
+      )
+      translateY(calc(-1 * var(--hop-lift, 100px)));
+  }
+  60% {
+    transform: translate(var(--leap-x, 0px), var(--leap-y, 0px));
+  }
+  80% {
+    transform: translate(
+      calc(var(--leap-x, 0px) * 0.4),
+      calc(var(--leap-y, 0px) * 0.4)
+    );
+  }
+}
+
+.pet-hit.hop {
+  animation: pet-hop 680ms ease-out;
+}
+
 #sprite {
   display: block;
   width: 100%;

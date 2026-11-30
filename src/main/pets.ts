@@ -225,9 +225,35 @@ function parseAnimations(
     }
 
     const frames: number[] = [];
-    for (const index of rawFrames) {
+    for (const entry of rawFrames) {
+      let index: number;
+      if (typeof entry === "number") {
+        index = entry;
+      } else if (
+        entry !== null &&
+        typeof entry === "object" &&
+        !Array.isArray(entry)
+      ) {
+        const cell = entry as Record<string, unknown>;
+        const x = cell.x;
+        const y = cell.y;
+        if (
+          typeof x !== "number" ||
+          !Number.isInteger(x) ||
+          x < 0 ||
+          x >= frame.columns ||
+          typeof y !== "number" ||
+          !Number.isInteger(y) ||
+          y < 0 ||
+          y >= frame.rows
+        ) {
+          return null;
+        }
+        index = y * frame.columns + x;
+      } else {
+        return null;
+      }
       if (
-        typeof index !== "number" ||
         !Number.isInteger(index) ||
         index < 0 ||
         index >= frameCount

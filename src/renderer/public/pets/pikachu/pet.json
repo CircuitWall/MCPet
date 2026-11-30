@@ -2,5 +2,20 @@
   "id": "pikachu",
   "displayName": "Pikachu",
   "description": "A chibi Pikachu-style Codex pet.",
-  "spritesheetPath": "spritesheet.webp"
+  "spritesheetPath": "spritesheet.webp",
+  "animations": {
+    "sleep": {
+      "frames": [
+        { "x": 0, "y": 6 },
+        { "x": 1, "y": 6 },
+        { "x": 2, "y": 6 },
+        { "x": 3, "y": 6 },
+        { "x": 4, "y": 6 },
+        { "x": 5, "y": 6 }
+      ],
+      "fps": 1,
+      "loop": true,
+      "fallback": "idle"
+    }
+  }
 }

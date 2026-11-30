@@ -18,6 +18,7 @@ const DRAG_IDLE_MS = 140;
 const DRAG_RUN_MIN_SPEED = 0.06;
 const DRAG_MAX_RATE = 2.5;
 const DRAG_RATE_FACTOR = 2;
+const HOP_ACTIONS = new Set(["jumping", "bounce"]);
 
 const canvas = document.querySelector<HTMLCanvasElement>("#sprite");
 const bubbleEl = document.querySelector<HTMLDivElement>("#bubble");
@@ -74,6 +75,14 @@ let dragging:
       moved: boolean;
     }
   | null = null;
+let pendingHover: {
+  action: string;
+  jumpX: number;
+  jumpY: number;
+  message: string;
+} | null = null;
+let pendingWelcome = false;
+let scheduledSleep = false;
 
 const sprite = new Image();
 sprite.src = "./pets/placeholder/spritesheet.svg";
@@ -180,6 +189,7 @@ function tick(now: number): void {
       }
     }
   }
+  flushDeferredInteractions();
   animationFrame = requestAnimationFrame(tick);
 }
 
@@ -189,7 +199,27 @@ function clearActionTiming(): void {
   actionEndsAt = null;
 }
 
-function setAction(action: string, durationMs?: number): void {
+function playHop(jumpX = 0, jumpY = 0): void {
+  pet.style.setProperty("--leap-x", `${Math.round(jumpX)}px`);
+  pet.style.setProperty("--leap-y", `${Math.round(jumpY)}px`);
+  pet.classList.remove("hop");
+  // Force a reflow so a repeated jump restarts the animation.
+  void pet.offsetWidth;
+  pet.classList.add("hop");
+}
+
+function wakeScheduledSleep(): void {
+  if (!scheduledSleep) return;
+  scheduledSleep = false;
+  window.jarelaPet.notifySleepWake();
+}
+
+function setAction(
+  action: string,
+  durationMs?: number,
+  leap?: { x: number; y: number },
+): void {
+  if (action !== "sleep") wakeScheduledSleep();
   clearLook();
   traveling = false;
   currentAction = animationFor(action) ? action : "idle";
@@ -203,10 +233,56 @@ function setAction(action: string, durationMs?: number): void {
     actionDurationMs = durationMs;
     actionEndsAt = frameStartedAt + durationMs;
   }
+  if (HOP_ACTIONS.has(currentAction)) playHop(leap?.x, leap?.y);
+  else pet.classList.remove("hop");
   drawFrame();
 }
 
+function actionBusy(): boolean {
+  return currentAction !== "idle" || actionEndsAt !== null;
+}
+
+function interactionBlocked(): boolean {
+  return lookIndex !== null || traveling || dragging !== null;
+}
+
+function playHover(payload: {
+  action: string;
+  jumpX: number;
+  jumpY: number;
+  message: string;
+}): void {
+  const action = animationFor(payload.action)
+    ? payload.action
+    : animationFor("jumping")
+      ? "jumping"
+      : "idle";
+  if (action === "idle") return;
+  setAction(action, undefined, { x: payload.jumpX, y: payload.jumpY });
+  if (payload.message) showBubble(payload.message, 1_500);
+}
+
+function playWelcome(): void {
+  setAction("waving");
+  showBubble(settings.welcomeBackMessage || "welcome back!", 2_500);
+}
+
+function flushDeferredInteractions(): void {
+  if (interactionBlocked() || actionBusy()) return;
+  if (pendingWelcome) {
+    pendingWelcome = false;
+    playWelcome();
+    return;
+  }
+  if (pendingHover) {
+    const payload = pendingHover;
+    pendingHover = null;
+    playHover(payload);
+  }
+}
+
 function setTravel(direction: "left" | "right", speed: number): void {
+  wakeScheduledSleep();
   clearLook();
   clearActionTiming();
   clearDragIdleTimer();
@@ -220,6 +296,7 @@ function setTravel(direction: "left" | "right", speed: number): void {
 }
 
 function setDragRun(action: string, rate: number): void {
+  wakeScheduledSleep();
   actionRate = rate;
   if (currentAction === action && lookIndex === null && !traveling && actionEndsAt === null) {
     return;
@@ -276,6 +353,7 @@ function supportsLookDirections(): boolean {
 }
 
 function setLook(index: number, ttlMs?: number): void {
+  wakeScheduledSleep();
   clearLookTimer();
   clearActionTiming();
   traveling = false;
@@ -394,6 +472,16 @@ function chooseNotification(choice: PetNotificationChoice): void {
 
 function applyScale(): void {
   document.documentElement.style.setProperty("--pet-scale", String(settings.scale));
+  const hopLift = Math.min(100, Math.round(125 * settings.scale));
+  document.documentElement.style.setProperty("--hop-lift", `${hopLift}px`);
+  document.documentElement.style.setProperty(
+    "--hop-lift-mid",
+    `${Math.round(hopLift * 0.5)}px`,
+  );
+  document.documentElement.style.setProperty(
+    "--hop-lift-low",
+    `${Math.round(hopLift * 0.12)}px`,
+  );
   sendHitRegions();
 }
 
@@ -482,6 +570,7 @@ function handlePetClick(): void {
 
 pet.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
+  window.jarelaPet.notifySleepInteraction();
   dragging = {
     pointerId: event.pointerId,
     startX: event.screenX,
@@ -534,6 +623,7 @@ pet.addEventListener("pointermove", (event) => {
 
 function finishDrag(pointerId?: number): void {
   if (!dragging || (pointerId !== undefined && dragging.pointerId !== pointerId)) return;
+  window.jarelaPet.notifySleepInteraction();
   const wasClick = !dragging.moved;
   const wasMoved = dragging.moved;
   dragging = null;
@@ -545,6 +635,9 @@ function finishDrag(pointerId?: number): void {
 
 pet.addEventListener("pointerup", (event) => finishDrag(event.pointerId));
 pet.addEventListener("pointercancel", () => finishDrag());
+pet.addEventListener("animationend", (event) => {
+  if (event.animationName === "pet-hop") pet.classList.remove("hop");
+});
 
 bubble.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -557,6 +650,7 @@ bubble.addEventListener("click", (event) => {
 
 window.addEventListener("contextmenu", (event) => {
   event.preventDefault();
+  window.jarelaPet.notifySleepInteraction();
   window.jarelaPet.showContextMenu();
 });
 
@@ -711,6 +805,92 @@ window.jarelaPet.onGaze((index) => {
   if (next === autoLookIndex) return;
   autoLookIndex = next;
   drawFrame();
+});
+
+window.jarelaPet.onPresence((event) => {
+  if (event.away) {
+    pendingWelcome = false;
+    return;
+  }
+  if (!event.returned || interactionBlocked()) return;
+
+  if (actionBusy()) {
+    const policy = settings.duringAction.welcomeBack;
+    if (policy === "suppress") return;
+    if (policy === "defer") {
+      pendingWelcome = true;
+      return;
+    }
+  }
+  playWelcome();
+});
+
+window.jarelaPet.onHover((event) => {
+  if (interactionBlocked()) return;
+
+  const requested = typeof event?.action === "string" ? event.action : "";
+  const action = animationFor(requested)
+    ? requested
+    : animationFor("jumping")
+      ? "jumping"
+      : "idle";
+  if (action === "idle") return;
+  const payload = {
+    action,
+    jumpX: Number.isFinite(event.jumpX) ? event.jumpX : 0,
+    jumpY: Number.isFinite(event.jumpY) ? event.jumpY : 0,
+    message: settings.hoverMessage.trim(),
+  };
+
+  if (actionBusy()) {
+    const policy = settings.duringAction.hover;
+    if (policy === "suppress") return;
+    if (policy === "queue") {
+      pendingHover = payload;
+      return;
+    }
+  }
+  playHover(payload);
+});
+
+window.jarelaPet.onActivity((event) => {
+  if (
+    currentAction !== "idle" ||
+    lookIndex !== null ||
+    traveling ||
+    dragging !== null ||
+    actionEndsAt !== null
+  ) {
+    return;
+  }
+  const requested = typeof event?.action === "string" ? event.action : "";
+  const action = animationFor(requested) ? requested : null;
+  if (!action) return;
+
+  const rawDuration = Number(event.durationMs);
+  const durationMs = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.min(600_000, Math.max(100, Math.round(rawDuration)))
+    : undefined;
+  setAction(action, durationMs);
+
+  const message = typeof event.message === "string" ? event.message.trim() : "";
+  if (message) {
+    const rawTtl = Number(event.messageTtlMs);
+    const ttl = Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : durationMs ?? 2_500;
+    showBubble(message, Math.min(60_000, Math.max(500, Math.round(ttl))));
+  }
+});
+
+window.jarelaPet.onSleepMode((event) => {
+  if (event.active) {
+    if (!animationFor("sleep") || actionBusy() || interactionBlocked()) return;
+    scheduledSleep = true;
+    setAction("sleep");
+    return;
+  }
+  if (!scheduledSleep) return;
+  scheduledSleep = false;
+  if (currentAction === "sleep") setAction("idle");
 });
 
 async function start(): Promise<void> {

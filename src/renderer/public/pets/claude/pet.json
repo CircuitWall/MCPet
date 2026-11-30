@@ -48,6 +48,15 @@
       "frames": [32, 33, 34, 35, 36, 24, 25, 26, 27],
       "fps": 8,
       "loop": true
+    },
+    "sleep": {
+      "frames": [
+        { "x": 1, "y": 6 },
+        { "x": 5, "y": 6 }
+      ],
+      "fps": 1,
+      "loop": true,
+      "fallback": "idle"
     }
   },
   "spriteVersionNumber": 2

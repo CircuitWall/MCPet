@@ -10,8 +10,13 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "deploy": "node scripts/deploy.mjs",
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
+    "test": "npm run test:integration",
+    "test:activity": "node scripts/activity-integration-test.mjs",
+    "test:sleep": "node scripts/sleep-integration-test.mjs",
+    "test:integration": "npm run build && node scripts/integration-test.mjs && node scripts/activity-integration-test.mjs && node scripts/sleep-integration-test.mjs",
     "smoke:mcp": "node scripts/smoke-mcp.mjs",
     "smoke:reconnect": "node scripts/reconnect-test.mjs"
   },

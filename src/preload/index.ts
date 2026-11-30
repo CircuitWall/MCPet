@@ -1,11 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { JarelaPetApi } from "../shared/api";
 import type {
+  PetActivityEvent,
   PetBootstrap,
   PetCommandEnvelope,
   PetCommandResult,
+  PetHoverEvent,
   PetNotification,
+  PetPresenceEvent,
   PetSettings,
+  PetSleepModeEvent,
 } from "../shared/types";
 
 const api: JarelaPetApi = {
@@ -52,6 +56,45 @@ const api: JarelaPetApi = {
     ipcRenderer.on("pet:gaze", listener);
     return () => ipcRenderer.removeListener("pet:gaze", listener);
   },
+  onPresence: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      event: PetPresenceEvent,
+    ) => {
+      callback(event);
+    };
+    ipcRenderer.on("pet:presence", listener);
+    return () => ipcRenderer.removeListener("pet:presence", listener);
+  },
+  onHover: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: PetHoverEvent) => {
+      callback(event);
+    };
+    ipcRenderer.on("pet:hover", listener);
+    return () => ipcRenderer.removeListener("pet:hover", listener);
+  },
+  onActivity: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      event: PetActivityEvent,
+    ) => {
+      callback(event);
+    };
+    ipcRenderer.on("pet:activity", listener);
+    return () => ipcRenderer.removeListener("pet:activity", listener);
+  },
+  onSleepMode: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      event: PetSleepModeEvent,
+    ) => {
+      callback(event);
+    };
+    ipcRenderer.on("pet:sleep-mode", listener);
+    return () => ipcRenderer.removeListener("pet:sleep-mode", listener);
+  },
+  notifySleepWake: () => ipcRenderer.send("pet:sleep-wake"),
+  notifySleepInteraction: () => ipcRenderer.send("pet:sleep-interaction"),
   chooseNotification: (notificationId, choiceId) =>
     ipcRenderer.invoke("pet:notification-choice", { notificationId, choiceId }) as Promise<{
       ok: boolean;

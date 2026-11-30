@@ -1,9 +1,13 @@
 import type {
+  PetActivityEvent,
   PetBootstrap,
   PetCommandEnvelope,
   PetCommandResult,
+  PetHoverEvent,
   PetNotification,
+  PetPresenceEvent,
   PetSettings,
+  PetSleepModeEvent,
 } from "./types";
 
 export interface JarelaPetApi {
@@ -26,6 +30,12 @@ export interface JarelaPetApi {
     callback: (notification: PetNotification | null) => void,
   ): () => void;
   onGaze(callback: (index: number | null) => void): () => void;
+  onPresence(callback: (event: PetPresenceEvent) => void): () => void;
+  onHover(callback: (event: PetHoverEvent) => void): () => void;
+  onActivity(callback: (event: PetActivityEvent) => void): () => void;
+  onSleepMode(callback: (event: PetSleepModeEvent) => void): () => void;
+  notifySleepWake(): void;
+  notifySleepInteraction(): void;
   chooseNotification(
     notificationId: string,
     choiceId: string,
