@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createRequire } from "node:module";
@@ -20,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const TEST_DIR = join(os.tmpdir(), `jarela-pet-integration-${process.pid}`);
+const TEST_DIR = join(os.tmpdir(), `mcpet-integration-${process.pid}`);
 const RUNTIME_WAIT_MS = 20_000;
 
 if (process.platform !== "win32") {
@@ -78,6 +79,48 @@ async function waitFor(label, fn, timeoutMs, intervalMs = 100) {
   throw new Error(`timed out waiting for ${label} (last=${JSON.stringify(last)})`);
 }
 
+/**
+ * Local receiver for the pet's outbound webhook. Collects every JSON POST so
+ * the test can assert the configured template rendered correctly.
+ */
+function startWebhookReceiver() {
+  const events = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        // Recorded below as malformed.
+      }
+      events.push({
+        url: req.url,
+        contentType: req.headers["content-type"],
+        body: parsed,
+        raw: parsed ? undefined : body,
+      });
+      res.writeHead(202, { "content-type": "application/json" });
+      res.end(JSON.stringify({ accepted: true, routed: true, duplicate: false }));
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({
+        server,
+        events,
+        url: `http://127.0.0.1:${port}/hook`,
+      });
+    });
+  });
+}
+
 function petGeometry(status) {
   const { x, y, width, height } = status.window;
   const scale = status.settings.scale;
@@ -102,6 +145,7 @@ function windowDistance(a, b) {
 async function main() {
   rmSync(TEST_DIR, { recursive: true, force: true });
   mkdirSync(TEST_DIR, { recursive: true });
+  const webhook = await startWebhookReceiver();
   writeFileSync(
     join(TEST_DIR, "config.json"),
     `${JSON.stringify(
@@ -121,15 +165,51 @@ async function main() {
           welcomeBack: "defer",
           idleActivities: "pause",
         },
+        webhook: {
+          enabled: true,
+          url: webhook.url,
+          events: {
+            userInput: {
+              enabled: true,
+              minIntervalMs: 1_000,
+              template: {
+                type: "mcpet.user_input",
+                role: "system",
+                id: "{{id}}",
+                data: {
+                  at: "{{at}}",
+                  state: "{{state}}",
+                  idle_for_ms: "{{idleForMs}}",
+                },
+              },
+            },
+            userPresence: {
+              enabled: true,
+              minIntervalMs: 1_000,
+              template: {
+                type: "mcpet.user_presence",
+                role: "system",
+                id: "{{id}}",
+                data: {
+                  state: "{{state}}",
+                  previous: "{{previousState}}",
+                  present: "{{present}}",
+                  away_for_ms: "{{awayForMs}}",
+                  at: "{{at}}",
+                },
+              },
+            },
+          },
+        },
         petActions: {
           sleepSchedule: { enabled: false },
         },
         launchUrl: "http://127.0.0.1:4312",
-        openJarelaOnPetClick: true,
-        openJarelaOnPetDoubleClick: false,
-        openJarelaOnBubbleClick: true,
+        openUrlOnPetClick: true,
+        openUrlOnPetDoubleClick: false,
+        openUrlOnBubbleClick: true,
         alwaysOnTop: true,
-        jarelaUrl: "http://127.0.0.1:4312",
+        server: { url: "http://127.0.0.1:4312" },
         systemEventsEnabled: false,
         systemEventAgentId: "",
         systemEventThreadId: "",
@@ -146,7 +226,7 @@ async function main() {
     cwd: ROOT,
     env: {
       ...process.env,
-      JARELA_PET_INSTANCE_LOCK: join(TEST_DIR, "instance.lock"),
+      MCPET_INSTANCE_LOCK: join(TEST_DIR, "instance.lock"),
     },
     stdio: "ignore",
   });
@@ -220,8 +300,8 @@ async function main() {
       args: ["mcp/server.mjs"],
       env: {
         ...process.env,
-        JARELA_PET_URL: base,
-        JARELA_PET_TOKEN: runtime.token,
+        MCPET_URL: base,
+        MCPET_TOKEN: runtime.token,
       },
       stderr: "pipe",
     });
@@ -457,6 +537,56 @@ async function main() {
     assert.equal(returned.bubble, "integration welcome");
     console.log("PASS away detection + welcome back");
 
+    // The input that ends an away period is folded into the presence event,
+    // so wait for a fresh idle gap and inject a distinct input.
+    await sleep(1_600);
+    nudgeMouse();
+
+    // 2f. The webhook integration posts presence transitions and user input.
+    const webhookDeadline = Date.now() + 5_000;
+    let awayEvent = null;
+    let returnEvent = null;
+    let inputEvent = null;
+    while (Date.now() < webhookDeadline) {
+      const posts = webhook.events.filter(
+        (entry) => entry.body && typeof entry.body === "object",
+      );
+      awayEvent =
+        awayEvent ??
+        posts.find(
+          (entry) =>
+            entry.body.type === "mcpet.user_presence" &&
+            entry.body.data?.state === "away",
+        );
+      returnEvent =
+        returnEvent ??
+        posts.find(
+          (entry) =>
+            entry.body.type === "mcpet.user_presence" &&
+            entry.body.data?.state !== "away" &&
+            entry.body.data?.previous === "away",
+        );
+      inputEvent =
+        inputEvent ??
+        posts.find((entry) => entry.body.type === "mcpet.user_input");
+      if (awayEvent && returnEvent && inputEvent) break;
+      await sleep(100);
+    }
+    assert.ok(awayEvent, "webhook did not receive the away presence event");
+    assert.ok(returnEvent, "webhook did not receive the return presence event");
+    assert.ok(inputEvent, "webhook did not receive a user input event");
+    assert.equal(awayEvent.contentType, "application/json");
+    assert.equal(inputEvent.contentType, "application/json");
+    assert.equal(
+      typeof inputEvent.body.data.idle_for_ms,
+      "number",
+      "a whole-string placeholder should keep its JSON number type",
+    );
+    assert.equal(typeof returnEvent.body.data.present, "boolean");
+    assert.ok(inputEvent.body.id, "webhook delivery id is missing");
+    assert.notEqual(awayEvent.body.id, inputEvent.body.id);
+    console.log("PASS webhook presence + input events");
+
     // 3. A hover that arrives during an action is queued (duringAction.hover).
     setCursor(10, 10);
     await sleep(400);
@@ -547,6 +677,7 @@ async function main() {
     if (!removed) {
       console.warn(`integration: could not remove ${TEST_DIR} yet`);
     }
+    webhook.server.close();
   }
 }
 

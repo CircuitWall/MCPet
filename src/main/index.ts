@@ -9,16 +9,18 @@ import {
 } from "electron";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadSettings, runtimeFilePath, saveSettings } from "./config";
+import { loadSettings, migrateLegacyUserData, runtimeFilePath, saveSettings } from "./config";
 import { startControlApi, type ControlApi } from "./control-api";
-import { SystemEventPipe } from "./jarela-events";
+import { PetChat } from "./chat";
+import { AgentEventPipe } from "./agent-events";
+import { WebhookClient } from "./webhook";
 import { NotificationCenter } from "./notifications";
 import { getActivePet, listPets } from "./pets";
 import { RendererBridge } from "./renderer-bridge";
 import { ScriptRunner } from "./scripts";
 import {
   DEFAULT_SETTINGS,
-  DEFAULT_SYSTEM_EVENT_TYPES,
+  DEFAULT_AGENT_EVENT_TYPES,
   LOOK_ANGLES,
   LOOK_ANGLE_STEP,
   MAX_ACTION_DURATION_MS,
@@ -31,6 +33,7 @@ import {
   type PetActionDescriptor,
   type PetActionState,
   type PetActivityEvent,
+  type PetChatEvent,
   type PetCommandEnvelope,
   type PetCommandResult,
   type PetNotification,
@@ -40,15 +43,17 @@ import {
   type PetScriptStep,
   type PetSettings,
   type PetStatus,
-  type SystemEventType,
+  type AgentEventType,
 } from "../shared/types";
 
-app.setName("jarela-pet");
+app.setName("mcpet");
 
 const PET_WINDOW_MIN_WIDTH = 360;
 const PET_WINDOW_MIN_HEIGHT = 420;
 const PET_WINDOW_SIDE_SPACE = 72;
-const PET_WINDOW_TOP_SPACE = 108;
+// Leaves room above the sprite for a bubble or the chat box (input row plus
+// a bounded transcript) without clipping.
+const PET_WINDOW_TOP_SPACE = 240;
 
 interface HitRect {
   x: number;
@@ -60,6 +65,7 @@ interface HitRect {
 interface HitRegions {
   pet: HitRect;
   bubble: HitRect | null;
+  chat: HitRect | null;
 }
 
 interface ScheduledIdleActivity {
@@ -127,21 +133,45 @@ const bridge = new RendererBridge(() => mainWindow);
 const notificationCenter = new NotificationCenter({
   present: presentNotification,
   forwardChoice: forwardNotificationChoice,
-  log: (message, error) => console.warn(`[jarela-pet] ${message}:`, error),
+  log: (message, error) => console.warn(`[mcpet] ${message}:`, error),
 });
 
 const scriptRunner = new ScriptRunner({
   playStep: (step, signal) => playScriptStep(step, signal),
-  log: (message, error) => console.warn(`[jarela-pet] ${message}:`, error),
+  log: (message, error) => console.warn(`[mcpet] ${message}:`, error),
 });
 
-const systemEvents = new SystemEventPipe({
+const agentEventPipe = new AgentEventPipe({
   getSettings: () => settings,
   notify: (input) => {
     notificationCenter.notify(input);
   },
   sendToAgent: sendSystemEventToAgent,
-  log: (message, error) => console.warn(`[jarela-pet] ${message}:`, error),
+  log: (message, error) => console.warn(`[mcpet] ${message}:`, error),
+});
+
+const webhook = new WebhookClient({
+  getSettings: () => settings,
+  log: (message, error) => console.warn(`[mcpet] ${message}:`, error),
+});
+
+function sendChatEvent(event: PetChatEvent): void {
+  const petWindow = mainWindow;
+  if (petWindow && !petWindow.isDestroyed()) {
+    petWindow.webContents.send("pet:chat-event", event);
+  }
+}
+
+const petChat = new PetChat({
+  getSettings: () => settings,
+  emit: sendChatEvent,
+  getCallbackTarget: () =>
+    controlApi
+      ? {
+          url: `http://127.0.0.1:${controlApi.port}/api/chat/callback`,
+          token: controlApi.token,
+        }
+      : null,
 });
 
 function presentNotification(notification: PetNotification | null): void {
@@ -150,21 +180,21 @@ function presentNotification(notification: PetNotification | null): void {
   }
 }
 
-function jarelaBaseUrl(): string {
-  return settings.jarelaUrl.replace(/\/+$/, "");
+function serverBaseUrl(): string {
+  return settings.server.url.replace(/\/+$/, "");
 }
 
 async function ensureEventThread(agentId: string): Promise<string> {
-  if (settings.systemEventThreadId) return settings.systemEventThreadId;
+  if (settings.agentEvents.threadId) return settings.agentEvents.threadId;
   if (eventThreadCache?.agentId === agentId) return eventThreadCache.threadId;
 
-  const base = jarelaBaseUrl();
-  if (!isHttpUrl(base)) throw new Error("jarelaUrl must be an http(s) URL");
+  const base = serverBaseUrl();
+  if (!isHttpUrl(base)) throw new Error("server.url must be an http(s) URL");
 
-  const response = await fetch(`${base}/api/v1/threads`, {
+  const response = await fetch(`${base}${settings.server.threadsPath}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ agent_id: agentId, title: "Pet system events" }),
+    body: JSON.stringify({ agent_id: agentId, title: "Pet events" }),
     signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) {
@@ -172,17 +202,17 @@ async function ensureEventThread(agentId: string): Promise<string> {
   }
   const data = (await response.json()) as { thread_id?: unknown };
   if (typeof data.thread_id !== "string" || !data.thread_id) {
-    throw new Error("Jarela did not return a thread id");
+    throw new Error("The host did not return a thread id");
   }
   eventThreadCache = { agentId, threadId: data.thread_id };
   return data.thread_id;
 }
 
 async function sendRunToThread(threadId: string, message: string): Promise<void> {
-  const base = jarelaBaseUrl();
-  if (!isHttpUrl(base)) throw new Error("jarelaUrl must be an http(s) URL");
+  const base = serverBaseUrl();
+  if (!isHttpUrl(base)) throw new Error("server.url must be an http(s) URL");
   const response = await fetch(
-    `${base}/api/v1/threads/${encodeURIComponent(threadId)}/run`,
+    `${base}${settings.server.threadsPath}/${encodeURIComponent(threadId)}/run`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -199,7 +229,7 @@ async function sendRunToThread(threadId: string, message: string): Promise<void>
 }
 
 async function sendSystemEventToAgent(message: string): Promise<void> {
-  const agentId = settings.systemEventAgentId.trim();
+  const agentId = settings.agentEvents.agentId.trim();
   if (!agentId) return;
   const threadId = await ensureEventThread(agentId);
   await sendRunToThread(threadId, message);
@@ -210,9 +240,9 @@ async function forwardNotificationChoice(
   choice: PetNotificationChoice,
 ): Promise<void> {
   const explicitThread = notification.thread_id?.trim();
-  let threadId = explicitThread || settings.systemEventThreadId.trim();
+  let threadId = explicitThread || settings.agentEvents.threadId.trim();
   if (!threadId) {
-    const agentId = settings.systemEventAgentId.trim();
+    const agentId = settings.agentEvents.agentId.trim();
     if (!agentId) return;
     threadId = await ensureEventThread(agentId);
   }
@@ -222,32 +252,38 @@ async function forwardNotificationChoice(
   );
 }
 
-async function subscribeSystemEvents(input: {
+async function subscribeAgentEvents(input: {
   agentId: string;
   threadId?: string | null;
-  eventTypes?: SystemEventType[];
+  eventTypes?: AgentEventType[];
 }): Promise<PetSettings> {
   const eventTypes =
     input.eventTypes ??
-    (settings.systemEventTypes.length > 0
-      ? settings.systemEventTypes
-      : DEFAULT_SYSTEM_EVENT_TYPES);
+    (settings.agentEvents.types.length > 0
+      ? settings.agentEvents.types
+      : DEFAULT_AGENT_EVENT_TYPES);
   eventThreadCache = null;
   return applySettings({
     ...settings,
-    systemEventsEnabled: true,
-    systemEventAgentId: input.agentId.trim(),
-    systemEventThreadId:
-      input.threadId === undefined
-        ? settings.systemEventThreadId
-        : (input.threadId ?? "").trim(),
-    systemEventTypes: Array.from(new Set(eventTypes)),
+    agentEvents: {
+      ...settings.agentEvents,
+      enabled: true,
+      agentId: input.agentId.trim(),
+      threadId:
+        input.threadId === undefined
+          ? settings.agentEvents.threadId
+          : (input.threadId ?? "").trim(),
+      types: Array.from(new Set(eventTypes)),
+    },
   });
 }
 
-async function unsubscribeSystemEvents(): Promise<PetSettings> {
+async function unsubscribeAgentEvents(): Promise<PetSettings> {
   eventThreadCache = null;
-  return applySettings({ ...settings, systemEventsEnabled: false });
+  return applySettings({
+    ...settings,
+    agentEvents: { ...settings.agentEvents, enabled: false },
+  });
 }
 
 function activeFrame() {
@@ -290,7 +326,7 @@ function createWindow(): void {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: settings.alwaysOnTop,
-    title: "Jarela Pet",
+    title: "MCPet",
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
@@ -373,7 +409,8 @@ function updateMousePassthrough(): void {
       point.y <= bounds.y + rect.y + rect.height;
     ignore =
       !contains(hitRegions.pet) &&
-      !(hitRegions.bubble !== null && contains(hitRegions.bubble));
+      !(hitRegions.bubble !== null && contains(hitRegions.bubble)) &&
+      !(hitRegions.chat !== null && contains(hitRegions.chat));
   }
 
   if (mousePassthrough === ignore) return;
@@ -422,19 +459,19 @@ function applySettings(next: PetSettings): PetSettings {
   }
 
   const eventSettingsChanged =
-    previous.systemEventsEnabled !== settings.systemEventsEnabled ||
-    previous.systemEventAgentId !== settings.systemEventAgentId ||
-    previous.systemEventThreadId !== settings.systemEventThreadId ||
-    previous.jarelaUrl !== settings.jarelaUrl ||
-    previous.systemEventTypes.join("|") !== settings.systemEventTypes.join("|");
+    previous.agentEvents.enabled !== settings.agentEvents.enabled ||
+    previous.agentEvents.agentId !== settings.agentEvents.agentId ||
+    previous.agentEvents.threadId !== settings.agentEvents.threadId ||
+    previous.server.url !== settings.server.url ||
+    previous.agentEvents.types.join("|") !== settings.agentEvents.types.join("|");
   if (eventSettingsChanged) {
     if (
-      previous.systemEventAgentId !== settings.systemEventAgentId ||
-      previous.systemEventThreadId !== settings.systemEventThreadId
+      previous.agentEvents.agentId !== settings.agentEvents.agentId ||
+      previous.agentEvents.threadId !== settings.agentEvents.threadId
     ) {
       eventThreadCache = null;
     }
-    systemEvents.restart();
+    agentEventPipe.restart();
   }
 
   if (
@@ -485,7 +522,7 @@ async function getStatus(): Promise<PetStatus> {
 
   return {
     ok: true,
-    app: "jarela-pet",
+    app: "mcpet",
     version: app.getVersion(),
     pet: getActivePet(settings.activePetId),
     pets: listPets(),
@@ -500,29 +537,20 @@ async function getStatus(): Promise<PetStatus> {
     moveTarget: movingTo,
     notification: notificationCenter.snapshot(),
     script: scriptRunner.snapshot(),
-    systemEvents: {
-      enabled: settings.systemEventsEnabled,
-      agentId: settings.systemEventAgentId,
-      threadId: settings.systemEventThreadId,
-      eventTypes: settings.systemEventTypes,
+    agentEvents: {
+      enabled: settings.agentEvents.enabled,
+      agentId: settings.agentEvents.agentId,
+      threadId: settings.agentEvents.threadId,
+      eventTypes: settings.agentEvents.types,
     },
     userStatus: (() => {
       const now = Date.now();
       const idleForMs = Math.max(0, now - lastUserActivityAt);
       const away = awaySince !== null;
-      const idleAfterMs = Math.min(
-        60_000,
-        Math.max(1, Math.round(settings.awayTimeoutMs / 2)),
-      );
-      const state: "active" | "idle" | "away" = away
-        ? "away"
-        : idleForMs >= idleAfterMs
-          ? "idle"
-          : "active";
       return {
         away,
         atComputer: !away,
-        state,
+        state: userStateFor(idleForMs, away),
         idleForMs,
         awayForMs:
           awaySince === null ? null : Math.max(0, now - awaySince),
@@ -887,6 +915,15 @@ function sendPresence(event: PetPresenceEvent): void {
   }
 }
 
+function userStateFor(idleMs: number, away: boolean): "active" | "idle" | "away" {
+  if (away) return "away";
+  const idleAfterMs = Math.min(
+    60_000,
+    Math.max(1, Math.round(settings.awayTimeoutMs / 2)),
+  );
+  return idleMs >= idleAfterMs ? "idle" : "active";
+}
+
 function updatePresence(): void {
   const now = Date.now();
   // System-wide time since the last mouse or keyboard input. This counts
@@ -899,13 +936,18 @@ function updatePresence(): void {
       awaySince = null;
       sendPresence({ away: false, returned: true });
     }
-    return;
-  }
-
-  if (idleMs >= settings.awayTimeoutMs) {
+  } else if (idleMs >= settings.awayTimeoutMs) {
     awaySince = now;
     sendPresence({ away: true, returned: false });
   }
+
+  webhook.observe({
+    state: userStateFor(idleMs, awaySince !== null),
+    away: awaySince !== null,
+    idleForMs: idleMs,
+    awayForMs: awaySince === null ? null : Math.max(0, now - awaySince),
+    at: now,
+  });
 }
 
 function resetHover(): void {
@@ -1486,7 +1528,16 @@ function registerIpc(): void {
     applySettings({ ...settings, ...patch }),
   );
 
-  ipcMain.handle("pet:open-jarela", () => openLaunchUrl());
+  ipcMain.handle("pet:chat-send", (_event, value: unknown) =>
+    petChat.send(typeof value === "string" ? value : ""),
+  );
+
+  ipcMain.on("pet:focus-window", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.focus();
+  });
+
+  ipcMain.handle("pet:open-launch-url", () => openLaunchUrl());
 
   ipcMain.handle("pet:open-url", (_event, value: unknown) =>
     typeof value === "string" ? openValidatedUrl(value) : false,
@@ -1518,14 +1569,22 @@ function registerIpc(): void {
   });
 
   ipcMain.on("pet:set-hit-regions", (_event, value: unknown) => {
-    const regions = value as { pet?: unknown; bubble?: unknown } | null;
+    const regions = value as {
+      pet?: unknown;
+      bubble?: unknown;
+      chat?: unknown;
+    } | null;
     const pet = toHitRect(regions?.pet);
     if (!pet) {
       hitRegions = null;
       updateMousePassthrough();
       return;
     }
-    hitRegions = { pet, bubble: toHitRect(regions?.bubble) };
+    hitRegions = {
+      pet,
+      bubble: toHitRect(regions?.bubble),
+      chat: toHitRect(regions?.chat),
+    };
     updateMousePassthrough();
   });
 
@@ -1546,13 +1605,13 @@ function registerIpc(): void {
       { label: "Pet", submenu: petItems },
       { type: "separator" },
       {
-        label: "Open Jarela",
+        label: "Open page",
         click: () => {
           void openLaunchUrl();
         },
       },
       { type: "separator" },
-      { label: "Quit Jarela Pet", click: () => app.quit() },
+      { label: "Quit MCPet", click: () => app.quit() },
     ]).popup({ window });
   });
 
@@ -1596,9 +1655,9 @@ async function playScriptStep(step: PetScriptStep, signal: AbortSignal): Promise
 const INSTANCE_LOCK_NAME = "instance.lock";
 
 function instanceLockPath(): string {
-  const override = process.env["JARELA_PET_INSTANCE_LOCK"]?.trim();
+  const override = process.env["MCPET_INSTANCE_LOCK"]?.trim();
   if (override) return override;
-  return join(app.getPath("appData"), "jarela-pet", INSTANCE_LOCK_NAME);
+  return join(app.getPath("appData"), "mcpet", INSTANCE_LOCK_NAME);
 }
 
 function releaseInstanceLock(): void {
@@ -1670,6 +1729,7 @@ if (!gotLock || !gotFileLock) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    migrateLegacyUserData();
     settings = loadSettings();
     registerIpc();
     createWindow();
@@ -1702,17 +1762,18 @@ if (!gotLock || !gotFileLock) {
           notify: (input: NotificationInput) => notificationCenter.notify(input),
           chooseNotification: (notificationId, choiceId) =>
             notificationCenter.choose(notificationId, choiceId),
-          subscribeSystemEvents,
-          unsubscribeSystemEvents,
+          subscribeAgentEvents,
+          unsubscribeAgentEvents,
+          chatCallback: (payload) => petChat.handleCallback(payload),
         },
         runtimeFilePath(),
       );
-      console.log(`[jarela-pet] control API on 127.0.0.1:${controlApi.port}`);
+      console.log(`[mcpet] control API on 127.0.0.1:${controlApi.port}`);
     } catch (error) {
-      console.error("[jarela-pet] failed to start control API:", error);
+      console.error("[mcpet] failed to start control API:", error);
     }
 
-    systemEvents.start();
+    agentEventPipe.start();
 
     app.on("activate", () => {
       if (mainWindow) mainWindow.showInactive();
@@ -1729,7 +1790,7 @@ if (!gotLock || !gotFileLock) {
     scriptRunner.cancel();
     stopActivityScheduler();
     stopSleepSchedule();
-    systemEvents.stop();
+    agentEventPipe.stop();
     controlApi?.close();
     controlApi = null;
   });

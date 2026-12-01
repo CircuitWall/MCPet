@@ -1,6 +1,7 @@
 import type {
   PetActivityEvent,
   PetBootstrap,
+  PetChatEvent,
   PetCommandEnvelope,
   PetCommandResult,
   PetHoverEvent,
@@ -10,18 +11,20 @@ import type {
   PetSleepModeEvent,
 } from "./types";
 
-export interface JarelaPetApi {
+export interface McpetApi {
   getSettings(): Promise<PetSettings>;
   getBootstrap(): Promise<PetBootstrap>;
   saveSettings(patch: Partial<PetSettings>): Promise<PetSettings>;
   onSettingsChanged(callback: (settings: PetSettings) => void): () => void;
-  openJarela(): Promise<boolean>;
+  openLaunchUrl(): Promise<boolean>;
   openUrl(url: string): Promise<boolean>;
   setHitRegions(regions: {
     pet: { x: number; y: number; width: number; height: number };
     bubble: { x: number; y: number; width: number; height: number } | null;
+    chat: { x: number; y: number; width: number; height: number } | null;
   }): void;
   moveBy(dx: number, dy: number): Promise<void>;
+  focusWindow(): void;
   quit(): void;
   showContextMenu(): void;
   onCommand(callback: (envelope: PetCommandEnvelope) => void): () => void;
@@ -34,6 +37,8 @@ export interface JarelaPetApi {
   onHover(callback: (event: PetHoverEvent) => void): () => void;
   onActivity(callback: (event: PetActivityEvent) => void): () => void;
   onSleepMode(callback: (event: PetSleepModeEvent) => void): () => void;
+  chatSend(message: string): Promise<{ ok: boolean; error?: string }>;
+  onChatEvent(callback: (event: PetChatEvent) => void): () => void;
   notifySleepWake(): void;
   notifySleepInteraction(): void;
   chooseNotification(

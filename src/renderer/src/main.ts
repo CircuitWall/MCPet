@@ -4,6 +4,7 @@ import {
   LOOK_ANGLE_STEP,
   PLACEHOLDER_PET,
   type PetAnimationInfo,
+  type PetChatEvent,
   type PetCommandResult,
   type PetFrameSpec,
   type PetManifest,
@@ -11,6 +12,7 @@ import {
   type PetNotificationChoice,
   type PetSettings,
 } from "../../shared/types";
+import { renderMarkdown } from "./markdown";
 
 const DEFAULT_BUBBLE_TTL_MS = 4_000;
 const DOUBLE_CLICK_WINDOW_MS = 300;
@@ -25,10 +27,15 @@ const bubbleEl = document.querySelector<HTMLDivElement>("#bubble");
 const bubbleTitleEl = document.querySelector<HTMLDivElement>("#bubble-title");
 const bubbleTextEl = document.querySelector<HTMLDivElement>("#bubble-text");
 const bubbleChoicesEl = document.querySelector<HTMLDivElement>("#bubble-choices");
+const chatEl = document.querySelector<HTMLDivElement>("#chat");
+const chatLogEl = document.querySelector<HTMLDivElement>("#chat-log");
+const chatFormEl = document.querySelector<HTMLFormElement>("#chat-form");
+const chatInputEl = document.querySelector<HTMLInputElement>("#chat-input");
+const chatSendEl = document.querySelector<HTMLButtonElement>("#chat-send");
 const petEl = document.querySelector<HTMLDivElement>("#pet");
 
-if (!canvas || !bubbleEl || !bubbleTitleEl || !bubbleTextEl || !bubbleChoicesEl || !petEl) {
-  throw new Error("jarela-pet renderer is missing DOM nodes");
+if (!canvas || !bubbleEl || !bubbleTitleEl || !bubbleTextEl || !bubbleChoicesEl || !chatEl || !chatLogEl || !chatFormEl || !chatInputEl || !chatSendEl || !petEl) {
+  throw new Error("mcpet renderer is missing DOM nodes");
 }
 
 const context = canvas.getContext("2d");
@@ -39,6 +46,11 @@ const bubble: HTMLDivElement = bubbleEl;
 const bubbleTitle: HTMLDivElement = bubbleTitleEl;
 const bubbleText: HTMLDivElement = bubbleTextEl;
 const bubbleChoices: HTMLDivElement = bubbleChoicesEl;
+const chat: HTMLDivElement = chatEl;
+const chatLog: HTMLDivElement = chatLogEl;
+const chatForm: HTMLFormElement = chatFormEl;
+const chatInput: HTMLInputElement = chatInputEl;
+const chatSend: HTMLButtonElement = chatSendEl;
 const pet: HTMLDivElement = petEl;
 
 let settings: PetSettings = { ...DEFAULT_SETTINGS };
@@ -83,6 +95,10 @@ let pendingHover: {
 } | null = null;
 let pendingWelcome = false;
 let scheduledSleep = false;
+let chatOpen = false;
+let chatSending = false;
+let pendingAgentMessage: HTMLDivElement | null = null;
+let pendingAgentMarkdown = "";
 
 const sprite = new Image();
 sprite.src = "./pets/placeholder/spritesheet.svg";
@@ -211,7 +227,7 @@ function playHop(jumpX = 0, jumpY = 0): void {
 function wakeScheduledSleep(): void {
   if (!scheduledSleep) return;
   scheduledSleep = false;
-  window.jarelaPet.notifySleepWake();
+  window.mcpet.notifySleepWake();
 }
 
 function setAction(
@@ -381,9 +397,11 @@ function sendHitRegions(): void {
     height: rect.height,
   });
   const bubbleVisible = !bubble.classList.contains("hidden");
-  window.jarelaPet.setHitRegions({
+  const chatVisible = !chat.classList.contains("hidden");
+  window.mcpet.setHitRegions({
     pet: toRect(pet.getBoundingClientRect()),
     bubble: bubbleVisible ? toRect(bubble.getBoundingClientRect()) : null,
+    chat: chatVisible ? toRect(chat.getBoundingClientRect()) : null,
   });
 }
 
@@ -467,7 +485,7 @@ function chooseNotification(choice: PetNotificationChoice): void {
   // Auto-dismiss immediately; the result is forwarded to the subscribed agent
   // in the main process.
   hideBubble();
-  void window.jarelaPet.chooseNotification(notification.id, choice.id).catch(() => {});
+  void window.mcpet.chooseNotification(notification.id, choice.id).catch(() => {});
 }
 
 function applyScale(): void {
@@ -515,7 +533,7 @@ function setActivePet(pet: PetManifest): void {
 
 async function loadBootstrap(): Promise<void> {
   try {
-    const bootstrap = await window.jarelaPet.getBootstrap();
+    const bootstrap = await window.mcpet.getBootstrap();
     settings = bootstrap.settings;
     applyScale();
     setActivePet(bootstrap.activePet);
@@ -528,16 +546,16 @@ async function loadBootstrap(): Promise<void> {
   }
 }
 
-async function openJarela(): Promise<void> {
+async function openLaunchUrl(): Promise<void> {
   try {
-    await window.jarelaPet.openJarela();
+    await window.mcpet.openLaunchUrl();
   } catch {
-    // Opening Jarela is best-effort; the pet stays usable.
+    // Opening the launch URL is best-effort; the pet stays usable.
   }
 }
 
 function sendResult(result: PetCommandResult): void {
-  window.jarelaPet.sendResult(result);
+  window.mcpet.sendResult(result);
 }
 
 function cancelPetClickTimer(): void {
@@ -547,30 +565,176 @@ function cancelPetClickTimer(): void {
   }
 }
 
+function scrollChat(): void {
+  chatLog.scrollTop = chatLog.scrollHeight;
+  // Streaming text changes the panel height; keep the click-through hole
+  // aligned with the visible box.
+  if (chatOpen) sendHitRegions();
+}
+
+function appendChatMessage(
+  role: "user" | "agent" | "error",
+  text: string,
+): HTMLDivElement {
+  const el = document.createElement("div");
+  el.className = `chat-msg ${role}`;
+  el.textContent = text;
+  chatLog.append(el);
+  scrollChat();
+  return el;
+}
+
+/** Render agent Markdown (GFM) and strip anything unsafe before insertion. */
+function ensureAgentMessage(): HTMLDivElement {
+  if (!pendingAgentMessage) {
+    pendingAgentMessage = document.createElement("div");
+    pendingAgentMessage.className = "chat-msg agent";
+    chatLog.append(pendingAgentMessage);
+  }
+  return pendingAgentMessage;
+}
+
+function discardPendingAgent(): void {
+  if (pendingAgentMessage) {
+    pendingAgentMessage.remove();
+    pendingAgentMessage = null;
+  }
+  pendingAgentMarkdown = "";
+}
+
+function setChatSending(sending: boolean): void {
+  chatSending = sending;
+  chatSend.disabled = sending;
+  chatInput.placeholder = sending ? "Waiting for the agent…" : "Message the agent…";
+}
+
+function openChat(): void {
+  if (!chatOpen) {
+    chatOpen = true;
+    chat.classList.remove("hidden");
+    hideBubble();
+    sendHitRegions();
+  }
+  window.mcpet.focusWindow();
+  chatInput.focus();
+}
+
+function closeChat(): void {
+  if (!chatOpen) return;
+  chatOpen = false;
+  chat.classList.add("hidden");
+  chatInput.blur();
+  sendHitRegions();
+}
+
+function toggleChat(): void {
+  if (chatOpen) closeChat();
+  else openChat();
+}
+
+/**
+ * True while the user is actually typing in the chat box. A focused input in
+ * a pet window that lost OS focus does not count.
+ */
+function chatInputActive(): boolean {
+  return document.hasFocus() && document.activeElement === chatInput;
+}
+
+/**
+ * An agent-driven action takes over the pet, so dismiss the chat box unless
+ * the user is mid-message.
+ */
+function closeChatForPetAction(): void {
+  if (!chatOpen || chatInputActive()) return;
+  closeChat();
+}
+
+async function sendChatMessage(): Promise<void> {
+  const text = chatInput.value.trim();
+  if (!text || chatSending) return;
+
+  appendChatMessage("user", text);
+  chatInput.value = "";
+  pendingAgentMessage = null;
+  pendingAgentMarkdown = "";
+  setChatSending(true);
+  wakeScheduledSleep();
+
+  try {
+    const result = await window.mcpet.chatSend(text);
+    if (!result.ok) {
+      // The main process emits a chat error event for these failures; this
+      // path covers an IPC-level rejection as well.
+      setChatSending(false);
+    }
+  } catch {
+    discardPendingAgent();
+    appendChatMessage("error", "Could not reach the host.");
+    setChatSending(false);
+  }
+}
+
+function handleChatEvent(event: PetChatEvent): void {
+  if (event.type === "delta") {
+    pendingAgentMarkdown += event.text;
+    ensureAgentMessage().innerHTML = renderMarkdown(pendingAgentMarkdown);
+    scrollChat();
+    return;
+  }
+  if (event.type === "reset") {
+    pendingAgentMarkdown = "";
+    if (pendingAgentMessage) pendingAgentMessage.innerHTML = "";
+    return;
+  }
+  if (event.type === "done") {
+    if (pendingAgentMessage) {
+      if (pendingAgentMarkdown.trim()) {
+        pendingAgentMessage.innerHTML = renderMarkdown(pendingAgentMarkdown);
+      } else {
+        pendingAgentMessage.remove();
+      }
+    }
+    pendingAgentMessage = null;
+    pendingAgentMarkdown = "";
+    setChatSending(false);
+    return;
+  }
+  // error
+  if (pendingAgentMessage && !pendingAgentMarkdown.trim()) {
+    pendingAgentMessage.remove();
+  }
+  pendingAgentMessage = null;
+  pendingAgentMarkdown = "";
+  appendChatMessage("error", event.message);
+  setChatSending(false);
+}
+
 function handlePetClick(): void {
   setAction("waving");
 
-  if (!settings.openJarelaOnPetDoubleClick) {
-    if (settings.openJarelaOnPetClick) void openJarela();
-    return;
-  }
-
   if (petClickTimer !== null) {
     cancelPetClickTimer();
-    void openJarela();
+    if (settings.openUrlOnPetDoubleClick) {
+      closeChat();
+      void openLaunchUrl();
+    }
     return;
   }
 
-  // A single click may become half of a double click, so wait before launching.
-  petClickTimer = window.setTimeout(() => {
-    petClickTimer = null;
-    if (settings.openJarelaOnPetClick) void openJarela();
-  }, DOUBLE_CLICK_WINDOW_MS);
+  if (settings.openUrlOnPetClick) toggleChat();
+
+  // A single click may become half of a double click; arm the window only
+  // when the second click has something to do.
+  if (settings.openUrlOnPetDoubleClick) {
+    petClickTimer = window.setTimeout(() => {
+      petClickTimer = null;
+    }, DOUBLE_CLICK_WINDOW_MS);
+  }
 }
 
 pet.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
-  window.jarelaPet.notifySleepInteraction();
+  window.mcpet.notifySleepInteraction();
   dragging = {
     pointerId: event.pointerId,
     startX: event.screenX,
@@ -611,7 +775,7 @@ pet.addEventListener("pointermove", (event) => {
 
   if (!dragging.moved) return;
 
-  void window.jarelaPet.moveBy(dx, dy);
+  void window.mcpet.moveBy(dx, dy);
 
   if (Math.abs(dragging.vx) > Math.abs(dragging.vy) && Math.abs(dragging.vx) >= DRAG_RUN_MIN_SPEED) {
     const action = dragging.vx > 0 ? "running-right" : "running-left";
@@ -623,7 +787,7 @@ pet.addEventListener("pointermove", (event) => {
 
 function finishDrag(pointerId?: number): void {
   if (!dragging || (pointerId !== undefined && dragging.pointerId !== pointerId)) return;
-  window.jarelaPet.notifySleepInteraction();
+  window.mcpet.notifySleepInteraction();
   const wasClick = !dragging.moved;
   const wasMoved = dragging.moved;
   dragging = null;
@@ -639,19 +803,46 @@ pet.addEventListener("animationend", (event) => {
   if (event.animationName === "pet-hop") pet.classList.remove("hop");
 });
 
+chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void sendChatMessage();
+});
+
+// Markdown links open through the validated URL bridge instead of navigating
+// the pet window.
+chatLog.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const anchor = target.closest("a");
+  if (!anchor) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const href = anchor.getAttribute("href") ?? "";
+  if (href) void window.mcpet.openUrl(href);
+});
+
+chatInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeChat();
+  }
+});
+
+window.mcpet.onChatEvent(handleChatEvent);
+
 bubble.addEventListener("click", (event) => {
   event.stopPropagation();
   if (bubbleUrl) {
-    void window.jarelaPet.openUrl(bubbleUrl);
+    void window.mcpet.openUrl(bubbleUrl);
     return;
   }
-  if (settings.openJarelaOnBubbleClick) void openJarela();
+  if (settings.openUrlOnBubbleClick) void openLaunchUrl();
 });
 
 window.addEventListener("contextmenu", (event) => {
   event.preventDefault();
-  window.jarelaPet.notifySleepInteraction();
-  window.jarelaPet.showContextMenu();
+  window.mcpet.notifySleepInteraction();
+  window.mcpet.showContextMenu();
 });
 
 window.addEventListener("resize", sendHitRegions);
@@ -659,7 +850,10 @@ window.addEventListener("resize", sendHitRegions);
 sprite.addEventListener("load", () => drawFrame());
 sprite.addEventListener("error", () => drawFallback());
 
-window.jarelaPet.onCommand(({ id, command, payload }) => {
+window.mcpet.onCommand(({ id, command, payload }) => {
+  // Status polls are not actions; everything else (act, say, look, travel,
+  // stop) comes from the control API or a script and dismisses the chat box.
+  if (command !== "status") closeChatForPetAction();
   try {
     if (command === "act") {
       const action = String(payload.action_id ?? "");
@@ -783,18 +977,20 @@ window.jarelaPet.onCommand(({ id, command, payload }) => {
   }
 });
 
-window.jarelaPet.onSettingsChanged((next) => {
+window.mcpet.onSettingsChanged((next) => {
   settings = next;
   applyScale();
   void loadBootstrap();
 });
 
-window.jarelaPet.onNotification((notification) => {
-  if (notification) showNotification(notification);
-  else if (activeNotification) hideBubble();
+window.mcpet.onNotification((notification) => {
+  if (notification) {
+    closeChatForPetAction();
+    showNotification(notification);
+  } else if (activeNotification) hideBubble();
 });
 
-window.jarelaPet.onGaze((index) => {
+window.mcpet.onGaze((index) => {
   const next =
     typeof index === "number" &&
     Number.isInteger(index) &&
@@ -807,7 +1003,7 @@ window.jarelaPet.onGaze((index) => {
   drawFrame();
 });
 
-window.jarelaPet.onPresence((event) => {
+window.mcpet.onPresence((event) => {
   if (event.away) {
     pendingWelcome = false;
     return;
@@ -825,7 +1021,7 @@ window.jarelaPet.onPresence((event) => {
   playWelcome();
 });
 
-window.jarelaPet.onHover((event) => {
+window.mcpet.onHover((event) => {
   if (interactionBlocked()) return;
 
   const requested = typeof event?.action === "string" ? event.action : "";
@@ -853,7 +1049,7 @@ window.jarelaPet.onHover((event) => {
   playHover(payload);
 });
 
-window.jarelaPet.onActivity((event) => {
+window.mcpet.onActivity((event) => {
   if (
     currentAction !== "idle" ||
     lookIndex !== null ||
@@ -881,7 +1077,7 @@ window.jarelaPet.onActivity((event) => {
   }
 });
 
-window.jarelaPet.onSleepMode((event) => {
+window.mcpet.onSleepMode((event) => {
   if (event.active) {
     if (!animationFor("sleep") || actionBusy() || interactionBlocked()) return;
     scheduledSleep = true;

@@ -381,15 +381,15 @@ export interface PetManifest {
   animations: Record<string, PetAnimationInfo>;
 }
 
-export const SYSTEM_EVENT_TYPES = [
+export const AGENT_EVENT_TYPES = [
   "task_completed",
   "health_alert",
   "bridge_message_received",
 ] as const;
 
-export type SystemEventType = (typeof SYSTEM_EVENT_TYPES)[number];
+export type AgentEventType = (typeof AGENT_EVENT_TYPES)[number];
 
-export const DEFAULT_SYSTEM_EVENT_TYPES: SystemEventType[] = [
+export const DEFAULT_AGENT_EVENT_TYPES: AgentEventType[] = [
   "task_completed",
   "health_alert",
 ];
@@ -406,7 +406,7 @@ export interface PetNotification {
   title: string;
   body: string;
   severity: NotificationSeverity;
-  source: "agent" | "jarela" | "system";
+  source: "agent" | "host" | "system";
   choices: PetNotificationChoice[];
   created_at: string;
   thread_id: string | null;
@@ -416,28 +416,29 @@ export interface NotificationInput {
   title: string;
   body?: string;
   severity?: NotificationSeverity;
-  source?: "agent" | "jarela" | "system";
+  source?: "agent" | "host" | "system";
   choices?: PetNotificationChoice[];
   thread_id?: string | null;
   ttl_ms?: number;
 }
 
-export interface SystemEventSubscription {
+export interface AgentEventSubscription {
   enabled: boolean;
   agentId: string;
   threadId: string;
-  eventTypes: SystemEventType[];
+  eventTypes: AgentEventType[];
 }
 
 export interface PetSettings {
   activePetId: string;
   scale: number;
+  /** Host API base URL and endpoint paths. */
+  server: ServerSettings;
   launchUrl: string;
-  openJarelaOnPetClick: boolean;
-  openJarelaOnPetDoubleClick: boolean;
-  openJarelaOnBubbleClick: boolean;
+  openUrlOnPetClick: boolean;
+  openUrlOnPetDoubleClick: boolean;
+  openUrlOnBubbleClick: boolean;
   alwaysOnTop: boolean;
-  jarelaUrl: string;
   /** Cursor inactivity before the user is considered away, in milliseconds. */
   awayTimeoutMs: number;
   /** Bubble text played when the user returns to an idle pet. */
@@ -458,10 +459,12 @@ export interface PetSettings {
   sleepSchedule: SleepScheduleSettings;
   /** How user-triggered reactions behave while another action is playing. */
   duringAction: DuringActionSettings;
-  systemEventsEnabled: boolean;
-  systemEventAgentId: string;
-  systemEventThreadId: string;
-  systemEventTypes: SystemEventType[];
+  /** Outbound user input/presence events and the reply-target protocol. */
+  webhook: WebhookSettings;
+  /** On-pet chat transport. */
+  chat: ChatSettings;
+  /** Host events forwarded to an agent. */
+  agentEvents: AgentEventsSettings;
 }
 
 export interface PetUserStatus {
@@ -483,6 +486,13 @@ export interface PetPresenceEvent {
   returned: boolean;
 }
 
+/** Streamed reply events for the on-pet chat panel. */
+export type PetChatEvent =
+  | { type: "delta"; text: string }
+  | { type: "reset" }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
 export interface PetHoverEvent {
   action: string;
   /** Horizontal leap toward the cursor, in CSS pixels. */
@@ -490,6 +500,184 @@ export interface PetHoverEvent {
   /** Vertical leap toward the cursor (never downward), in CSS pixels. */
   jumpY: number;
 }
+
+export const WEBHOOK_EVENT_NAMES = ["userInput", "userPresence"] as const;
+export type WebhookEventName =
+  (typeof WEBHOOK_EVENT_NAMES)[number];
+
+export const MIN_WEBHOOK_INTERVAL_MS = 1_000;
+export const MAX_WEBHOOK_INTERVAL_MS = 3_600_000;
+export const MIN_WEBHOOK_TIMEOUT_MS = 500;
+export const MAX_WEBHOOK_TIMEOUT_MS = 60_000;
+export const MIN_CHAT_REPLY_TIMEOUT_MS = 1_000;
+export const MAX_CHAT_REPLY_TIMEOUT_MS = 3_600_000;
+
+/** Identifier-shaped values: event types, roles, and callback field names. */
+export const EVENT_TYPE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+export const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * One outbound webhook event. `template` is any JSON value rendered with
+ * `{{placeholder}}` substitution and POSTed as the request body, so the
+ * payload schema is owned by the configuration file, not this app.
+ */
+export interface WebhookEventConfig {
+  enabled: boolean;
+  /** Minimum time between posts of this event, in milliseconds. */
+  minIntervalMs: number;
+  /** JSON body template. A string that is exactly one placeholder keeps the
+   * placeholder's JSON type (number, boolean, null, object). */
+  template: unknown;
+}
+
+/** Header names the receiver uses to learn where and how to reply. */
+export interface WebhookReplyHeaders {
+  url: string;
+  token: string;
+  device: string;
+}
+
+export interface WebhookSettings {
+  enabled: boolean;
+  /** Full receiver URL. Only http(s) URLs are posted to. */
+  url: string;
+  /** Per-request timeout for webhook POSTs. */
+  requestTimeoutMs: number;
+  /** Header names carrying the reply target, token, and device label. */
+  replyHeaders: WebhookReplyHeaders;
+  events: Record<WebhookEventName, WebhookEventConfig>;
+}
+
+/** Field names in the reply callback posted by the receiver. */
+export interface ChatCallbackFields {
+  /** Field carrying the callback kind (e.g. "type"). */
+  typeField: string;
+  /** Value identifying a reply callback. */
+  replyType: string;
+  /** Value identifying a typing callback. */
+  typingType: string;
+  textField: string;
+  remoteField: string;
+  deliveryIdField: string;
+}
+
+export interface ChatSettings {
+  enabled: boolean;
+  /** Routing event type posted for a chat turn. */
+  eventType: string;
+  /** Role the receiving bridge should attribute the turn to. */
+  role: string;
+  /** Device label sent with each delivery. */
+  deviceName: string;
+  /** How long to wait for the reply callback. */
+  replyTimeoutMs: number;
+  callback: ChatCallbackFields;
+}
+
+/** Host API used for agent events and forwarded turns. */
+export interface ServerSettings {
+  url: string;
+  /** SSE path for host events, relative to `url`. */
+  eventsPath: string;
+  /** Thread API path, relative to `url`. */
+  threadsPath: string;
+}
+
+/** Host events forwarded to an agent. */
+export interface AgentEventsSettings {
+  enabled: boolean;
+  agentId: string;
+  threadId: string;
+  types: AgentEventType[];
+}
+
+/** Defaults are shared module state: freeze them so a shallow copy cannot
+ * mutate the templates every future settings object inherits. */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const entry of Object.values(value as object)) deepFreeze(entry);
+  }
+  return value;
+}
+
+export const DEFAULT_WEBHOOK_TEMPLATES = deepFreeze<Record<WebhookEventName, unknown>>({
+  userInput: {
+    type: "mcpet.user_input",
+    role: "system",
+    id: "{{id}}",
+    data: {
+      at: "{{at}}",
+      state: "{{state}}",
+      idle_for_ms: "{{idleForMs}}",
+    },
+  },
+  userPresence: {
+    type: "mcpet.user_presence",
+    role: "system",
+    id: "{{id}}",
+    data: {
+      state: "{{state}}",
+      previous: "{{previousState}}",
+      present: "{{present}}",
+      idle_for_ms: "{{idleForMs}}",
+      away_for_ms: "{{awayForMs}}",
+      at: "{{at}}",
+    },
+  },
+});
+
+export const DEFAULT_SERVER: ServerSettings = deepFreeze({
+  url: "http://127.0.0.1:4312",
+  eventsPath: "/api/v1/events",
+  threadsPath: "/api/v1/threads",
+});
+
+export const DEFAULT_WEBHOOK = deepFreeze<WebhookSettings>({
+  enabled: false,
+  url: "",
+  requestTimeoutMs: 5_000,
+  replyHeaders: {
+    url: "X-Reply-Url",
+    token: "X-Reply-Token",
+    device: "X-Device-Name",
+  },
+  events: {
+    userInput: {
+      enabled: true,
+      minIntervalMs: 30_000,
+      template: DEFAULT_WEBHOOK_TEMPLATES.userInput,
+    },
+    userPresence: {
+      enabled: true,
+      minIntervalMs: MIN_WEBHOOK_INTERVAL_MS,
+      template: DEFAULT_WEBHOOK_TEMPLATES.userPresence,
+    },
+  },
+});
+
+export const DEFAULT_CHAT = deepFreeze<ChatSettings>({
+  enabled: true,
+  eventType: "mcpet.chat",
+  role: "device",
+  deviceName: "MCPet",
+  replyTimeoutMs: 180_000,
+  callback: {
+    typeField: "type",
+    replyType: "reply",
+    typingType: "typing",
+    textField: "text",
+    remoteField: "remote_id",
+    deliveryIdField: "delivery_id",
+  },
+});
+
+export const DEFAULT_AGENT_EVENTS = deepFreeze<AgentEventsSettings>({
+  enabled: false,
+  agentId: "",
+  threadId: "",
+  types: [...DEFAULT_AGENT_EVENT_TYPES],
+});
 
 const BLOCKED_LAUNCH_PROTOCOLS = new Set([
   "file:",
@@ -520,12 +708,12 @@ export function isHttpUrl(value: string): boolean {
 export const DEFAULT_SETTINGS: PetSettings = {
   activePetId: "placeholder",
   scale: 1.5,
+  server: DEFAULT_SERVER,
   launchUrl: "http://127.0.0.1:4312",
-  openJarelaOnPetClick: true,
-  openJarelaOnPetDoubleClick: false,
-  openJarelaOnBubbleClick: true,
+  openUrlOnPetClick: true,
+  openUrlOnPetDoubleClick: false,
+  openUrlOnBubbleClick: true,
   alwaysOnTop: true,
-  jarelaUrl: "http://127.0.0.1:4312",
   awayTimeoutMs: DEFAULT_AWAY_TIMEOUT_MS,
   welcomeBackMessage: "welcome back!",
   hoverAction: "jumping",
@@ -549,16 +737,15 @@ export const DEFAULT_SETTINGS: PetSettings = {
   ],
   sleepSchedule: { ...DEFAULT_SLEEP_SCHEDULE },
   duringAction: { ...DEFAULT_DURING_ACTION },
-  systemEventsEnabled: false,
-  systemEventAgentId: "",
-  systemEventThreadId: "",
-  systemEventTypes: [...DEFAULT_SYSTEM_EVENT_TYPES],
+  webhook: DEFAULT_WEBHOOK,
+  chat: DEFAULT_CHAT,
+  agentEvents: DEFAULT_AGENT_EVENTS,
 };
 
 export const PLACEHOLDER_PET: PetManifest = {
   id: "placeholder",
   displayName: "Placeholder",
-  description: "A starter sprite-sheet pet for Jarela Pet.",
+  description: "A starter sprite-sheet pet for MCPet.",
   spritesheetPath: "spritesheet.svg",
   frame: { ...DEFAULT_PET_FRAME },
   animations: buildDefaultPetAnimations(DEFAULT_PET_FRAME.columns),
@@ -628,7 +815,7 @@ export interface PetScriptStatus {
 
 export interface PetStatus {
   ok: true;
-  app: "jarela-pet";
+  app: "mcpet";
   version: string;
   pet: PetManifest;
   pets: PetManifest[];
@@ -642,7 +829,7 @@ export interface PetStatus {
   moveTarget: { x: number; y: number } | null;
   notification: PetNotification | null;
   script: PetScriptStatus | null;
-  systemEvents: SystemEventSubscription;
+  agentEvents: AgentEventSubscription;
   userStatus: PetUserStatus;
 }
 

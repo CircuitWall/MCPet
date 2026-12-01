@@ -13,6 +13,6 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "electron.vite.config.ts"],
+  "include": ["src/**/*.ts", "electron.vite.config.ts", "vitest.config.mts"],
   "exclude": ["node_modules", "out", "dist"]
 }

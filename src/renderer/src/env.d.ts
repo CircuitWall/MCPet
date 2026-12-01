@@ -1,8 +1,8 @@
-import type { JarelaPetApi } from "../../shared/api";
+import type { McpetApi } from "../../shared/api";
 
 declare global {
   interface Window {
-    jarelaPet: JarelaPetApi;
+    mcpet: McpetApi;
   }
 }
 

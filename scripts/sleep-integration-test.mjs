@@ -17,7 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const TEST_DIR = join(os.tmpdir(), `jarela-pet-sleep-${process.pid}`);
+const TEST_DIR = join(os.tmpdir(), `mcpet-sleep-${process.pid}`);
 
 function powershell(command) {
   return execFileSync(
@@ -114,11 +114,11 @@ async function main() {
           idleActivities: "pause",
         },
         launchUrl: "http://127.0.0.1:4312",
-        openJarelaOnPetClick: true,
-        openJarelaOnPetDoubleClick: false,
-        openJarelaOnBubbleClick: true,
+        openUrlOnPetClick: true,
+        openUrlOnPetDoubleClick: false,
+        openUrlOnBubbleClick: true,
         alwaysOnTop: true,
-        jarelaUrl: "http://127.0.0.1:4312",
+        server: { url: "http://127.0.0.1:4312" },
         systemEventsEnabled: false,
         systemEventAgentId: "",
         systemEventThreadId: "",
@@ -135,7 +135,7 @@ async function main() {
     cwd: ROOT,
     env: {
       ...process.env,
-      JARELA_PET_INSTANCE_LOCK: join(TEST_DIR, "instance.lock"),
+      MCPET_INSTANCE_LOCK: join(TEST_DIR, "instance.lock"),
     },
     stdio: "ignore",
   });

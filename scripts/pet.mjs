@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * pet.mjs — dependency-free CLI for the Jarela Pet control API.
+ * pet.mjs — dependency-free CLI for the MCPet control API.
  *
  * Talks straight to the pet app's local HTTP control API (default 127.0.0.1:4380)
  * using the bearer token it writes to runtime.json at startup.
@@ -27,7 +27,7 @@
  *   node pet.mjs script --stdin
  *
  * Env:
- *   JARELA_PET_RUNTIME   override path to runtime.json
+ *   MCPET_RUNTIME   override path to runtime.json
  */
 
 import { readFileSync } from "node:fs";
@@ -39,15 +39,17 @@ import { dirname } from "node:path";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APPDATA = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
 const RUNTIME_PATH =
-  process.env.JARELA_PET_RUNTIME ?? join(APPDATA, "jarela-pet", "runtime.json");
+  process.env.MCPET_RUNTIME ?? join(APPDATA, "mcpet", "runtime.json");
 const CONFIG_PATH =
-  process.env.JARELA_PET_CONFIG ?? join(APPDATA, "jarela-pet", "config.json");
+  process.env.MCPET_CONFIG ?? join(APPDATA, "mcpet", "config.json");
 
-function jarelaBase() {
+function serverBase() {
   try {
     const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-    if (typeof cfg.jarelaUrl === "string" && cfg.jarelaUrl.trim()) {
-      return cfg.jarelaUrl.trim().replace(/\/+$/, "");
+    const configured =
+      cfg.server?.url ?? cfg.jarelaUrl ?? cfg.serverUrl;
+    if (typeof configured === "string" && configured.trim()) {
+      return configured.trim().replace(/\/+$/, "");
     }
   } catch {
     /* fall through to the documented default */
@@ -59,7 +61,7 @@ function permalink(threadId, agentId) {
   const params = new URLSearchParams();
   if (agentId) params.set("agent", agentId);
   params.set("thread", threadId);
-  return `${jarelaBase()}/?${params.toString()}`;
+  return `${serverBase()}/?${params.toString()}`;
 }
 const CHOREOS_PATH = join(HERE, "choreos.json");
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -181,7 +183,7 @@ function loadChoreos() {
 }
 
 function usage() {
-  console.log(`pet.mjs — Jarela Pet control CLI
+  console.log(`pet.mjs — MCPet control CLI
 
   health                      is the app up?
   status                      full pet status
@@ -190,12 +192,12 @@ function usage() {
   event <type> [--say text]   semantic status (${EVENT_TYPES.join(", ")})
   say "text" [--url href]     speech bubble (<=280 chars); --url makes it clickable
         --ttl ms                bubble lifetime, default 8000
-  permalink <thread> [agent]  print the Jarela deep link for a thread
+  permalink <thread> [agent]  print the host deep link for a thread
   notify <title> [opts]       system notification (title 1-80)
         --body text             body, <=280 chars
         --severity s            info | success | warning | error
         --ttl ms                500-60000, default 8000
-        --thread id             Jarela thread for choice callbacks
+        --thread id             host thread for choice callbacks
         --choice id=Label       up to 4; a notification with choices
                                 persists until the user picks one
   move <x> <y> [speed]        move the window

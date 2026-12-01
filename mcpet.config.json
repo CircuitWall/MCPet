@@ -1,0 +1,122 @@
+{
+  "defaultPet": "claude",
+  "scale": 0.5,
+  "userStatus": {
+    "awayTimeoutMs": 300000,
+    "welcomeBackMessage": "welcome back!"
+  },
+  "petActions": {
+    "hover": {
+      "action": "jumping",
+      "delayMs": 1500,
+      "message": "boing!"
+    },
+    "approach": {
+      "radiusPx": 1500,
+      "distancePx": 1500
+    },
+    "idleActivities": [
+      {
+        "action": "dance",
+        "minDelayMs": 600000,
+        "maxDelayMs": 1200000,
+        "when": "present"
+      },
+      {
+        "action": "bounce",
+        "minDelayMs": 300000,
+        "maxDelayMs": 600000,
+        "when": "present"
+      }
+    ],
+    "sleepSchedule": {
+      "enabled": true,
+      "start": "22:00",
+      "end": "08:00",
+      "resleepAfterMs": 60000
+    }
+  },
+  "duringAction": {
+    "hover": "suppress",
+    "approach": "cancel",
+    "welcomeBack": "defer",
+    "idleActivities": "pause"
+  },
+  "server": {
+    "url": "http://127.0.0.1:4312",
+    "eventsPath": "/api/v1/events",
+    "threadsPath": "/api/v1/threads"
+  },
+  "webhook": {
+    "enabled": false,
+    "url": "",
+    "requestTimeoutMs": 5000,
+    "replyHeaders": {
+      "url": "X-Reply-Url",
+      "token": "X-Reply-Token",
+      "device": "X-Device-Name"
+    },
+    "events": {
+      "userInput": {
+        "enabled": true,
+        "minIntervalMs": 30000,
+        "template": {
+          "type": "mcpet.user_input",
+          "role": "system",
+          "id": "{{id}}",
+          "data": {
+            "at": "{{at}}",
+            "state": "{{state}}",
+            "idle_for_ms": "{{idleForMs}}"
+          }
+        }
+      },
+      "userPresence": {
+        "enabled": true,
+        "minIntervalMs": 1000,
+        "template": {
+          "type": "mcpet.user_presence",
+          "role": "system",
+          "id": "{{id}}",
+          "data": {
+            "state": "{{state}}",
+            "previous": "{{previousState}}",
+            "present": "{{present}}",
+            "idle_for_ms": "{{idleForMs}}",
+            "away_for_ms": "{{awayForMs}}",
+            "at": "{{at}}"
+          }
+        }
+      }
+    }
+  },
+  "chat": {
+    "enabled": true,
+    "eventType": "mcpet.chat",
+    "role": "device",
+    "deviceName": "MCPet",
+    "replyTimeoutMs": 180000,
+    "callback": {
+      "typeField": "type",
+      "replyType": "reply",
+      "typingType": "typing",
+      "textField": "text",
+      "remoteField": "remote_id",
+      "deliveryIdField": "delivery_id"
+    }
+  },
+  "agentEvents": {
+    "enabled": false,
+    "agentId": "",
+    "threadId": "",
+    "types": ["task_completed", "health_alert"]
+  },
+  "launchUrl": "http://127.0.0.1:4312",
+  "openUrlOnPetClick": true,
+  "openUrlOnPetDoubleClick": false,
+  "openUrlOnBubbleClick": true,
+  "mcp": {
+    "serverName": "mcpet",
+    "requestTimeoutMs": 5000
+  }
+}

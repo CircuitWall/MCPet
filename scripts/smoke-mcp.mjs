@@ -9,7 +9,7 @@ const transport = new StdioClientTransport({
 
 transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
 
-const client = new Client({ name: "jarela-pet-smoke", version: "0.1.0" });
+const client = new Client({ name: "mcpet-smoke", version: "0.1.0" });
 
 try {
   await client.connect(transport);
@@ -83,7 +83,7 @@ try {
 
   const say = await client.callTool({
     name: "pet_say",
-    arguments: { text: "Jarela Pet MCP bridge is alive.", url: "http://127.0.0.1:4312" },
+    arguments: { text: "MCPet MCP bridge is alive.", url: "http://127.0.0.1:4312" },
   });
   console.log("SAY:", JSON.stringify(say.structuredContent ?? say.content, null, 2));
 

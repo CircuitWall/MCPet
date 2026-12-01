@@ -88,7 +88,7 @@ function appDataDir() {
 }
 
 function petDataDir() {
-  return join(appDataDir(), "jarela-pet");
+  return join(appDataDir(), "mcpet");
 }
 
 function runtimePath() {
@@ -139,7 +139,7 @@ function isPetProcess(pid) {
     const output = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
       encoding: "utf8",
     });
-    return /electron|jarela-pet/i.test(output);
+    return /electron|mcpet/i.test(output);
   } catch {
     return false;
   }

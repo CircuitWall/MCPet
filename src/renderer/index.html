@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jarela Pet</title>
+    <title>MCPet</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -13,7 +13,22 @@
         <div id="bubble-text" class="bubble-text"></div>
         <div id="bubble-choices" class="bubble-choices"></div>
       </div>
-      <div id="pet" class="pet-hit" title="Jarela Pet">
+      <div id="chat" class="chat hidden">
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+        <form id="chat-form" class="chat-form">
+          <input
+            id="chat-input"
+            class="chat-input"
+            type="text"
+            placeholder="Message the agent…"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="8000"
+          />
+          <button id="chat-send" class="chat-send" type="submit">Send</button>
+        </form>
+      </div>
+      <div id="pet" class="pet-hit" title="MCPet">
         <canvas id="sprite" width="192" height="208"></canvas>
       </div>
     </div>

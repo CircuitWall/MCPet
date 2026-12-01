@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { JarelaPetApi } from "../shared/api";
+import type { McpetApi } from "../shared/api";
 import type {
   PetActivityEvent,
   PetBootstrap,
+  PetChatEvent,
   PetCommandEnvelope,
   PetCommandResult,
   PetHoverEvent,
@@ -12,7 +13,7 @@ import type {
   PetSleepModeEvent,
 } from "../shared/types";
 
-const api: JarelaPetApi = {
+const api: McpetApi = {
   getSettings: () => ipcRenderer.invoke("pet:get-settings") as Promise<PetSettings>,
   getBootstrap: () => ipcRenderer.invoke("pet:get-bootstrap") as Promise<PetBootstrap>,
   saveSettings: (patch) =>
@@ -24,11 +25,12 @@ const api: JarelaPetApi = {
     ipcRenderer.on("pet:settings-changed", listener);
     return () => ipcRenderer.removeListener("pet:settings-changed", listener);
   },
-  openJarela: () => ipcRenderer.invoke("pet:open-jarela") as Promise<boolean>,
+  openLaunchUrl: () => ipcRenderer.invoke("pet:open-launch-url") as Promise<boolean>,
   openUrl: (url) => ipcRenderer.invoke("pet:open-url", url) as Promise<boolean>,
   setHitRegions: (regions) => ipcRenderer.send("pet:set-hit-regions", regions),
   moveBy: (dx, dy) =>
     ipcRenderer.invoke("pet:move-by", { dx, dy }) as Promise<void>,
+  focusWindow: () => ipcRenderer.send("pet:focus-window"),
   quit: () => ipcRenderer.send("pet:quit"),
   showContextMenu: () => ipcRenderer.send("pet:context-menu"),
   onCommand: (callback) => {
@@ -93,6 +95,18 @@ const api: JarelaPetApi = {
     ipcRenderer.on("pet:sleep-mode", listener);
     return () => ipcRenderer.removeListener("pet:sleep-mode", listener);
   },
+  chatSend: (message) =>
+    ipcRenderer.invoke("pet:chat-send", message) as Promise<{
+      ok: boolean;
+      error?: string;
+    }>,
+  onChatEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: PetChatEvent) => {
+      callback(event);
+    };
+    ipcRenderer.on("pet:chat-event", listener);
+    return () => ipcRenderer.removeListener("pet:chat-event", listener);
+  },
   notifySleepWake: () => ipcRenderer.send("pet:sleep-wake"),
   notifySleepInteraction: () => ipcRenderer.send("pet:sleep-interaction"),
   chooseNotification: (notificationId, choiceId) =>
@@ -102,4 +116,4 @@ const api: JarelaPetApi = {
     }>,
 };
 
-contextBridge.exposeInMainWorld("jarelaPet", api);
+contextBridge.exposeInMainWorld("mcpet", api);

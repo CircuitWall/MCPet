@@ -1,15 +1,15 @@
 import {
-  SYSTEM_EVENT_TYPES,
+  AGENT_EVENT_TYPES,
   type NotificationInput,
   type NotificationSeverity,
   type PetSettings,
-  type SystemEventType,
+  type AgentEventType,
 } from "../shared/types";
 
 const MAX_MESSAGE_CHARS = 2_000;
 const MAX_PREVIEW_CHARS = 180;
 
-export interface SystemEventPipeDeps {
+export interface AgentEventPipeDeps {
   getSettings(): PetSettings;
   notify(input: NotificationInput): void;
   sendToAgent(message: string): Promise<void>;
@@ -21,10 +21,10 @@ function safeLine(value: unknown, max = MAX_PREVIEW_CHARS): string {
   return value.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function isSystemEventType(value: unknown): value is SystemEventType {
+function isAgentEventType(value: unknown): value is AgentEventType {
   return (
     typeof value === "string" &&
-    (SYSTEM_EVENT_TYPES as readonly string[]).includes(value)
+    (AGENT_EVENT_TYPES as readonly string[]).includes(value)
   );
 }
 
@@ -40,7 +40,7 @@ function mapEvent(event: Record<string, unknown>): {
   dedupeKey: string;
 } | null {
   const type = event.type;
-  if (!isSystemEventType(type)) return null;
+  if (!isAgentEventType(type)) return null;
   const ts = typeof event.ts === "number" ? event.ts : Date.now();
 
   if (type === "task_completed") {
@@ -58,10 +58,10 @@ function mapEvent(event: Record<string, unknown>): {
       title,
       body,
       severity: status === "done" ? "success" : "error",
-      source: "jarela",
+      source: "host",
     };
     const agentMessage = [
-      "Jarela system event: task_completed",
+      "Host event: task_completed",
       `status: ${status}`,
       `task_id: ${safeLine(event.task_id, 80)}`,
       `agent_id: ${safeLine(event.agent_id, 80)}`,
@@ -90,14 +90,14 @@ function mapEvent(event: Record<string, unknown>): {
         ? "The probe is green again."
         : event.status === "transient"
           ? "The probe is temporarily failing."
-          : "The probe is failing. Open Jarela setup to review it.",
+          : "The probe is failing. Open the host setup to review it.",
       severity: recovered
         ? "success"
         : severity(event.status === "transient" ? "warning" : "error", "error"),
-      source: "jarela",
+      source: "host",
     };
     const agentMessage = [
-      "Jarela system event: health_alert",
+      "Host event: health_alert",
       `probe: ${safeLine(event.probe, 80)}`,
       `label: ${label}`,
       `category: ${safeLine(event.category, 40)}`,
@@ -118,12 +118,12 @@ function mapEvent(event: Record<string, unknown>): {
   const sender = safeLine(event.push_name, 60) || "a contact";
   const notification: NotificationInput = {
     title: "New message",
-    body: `From ${sender}. Open Jarela to reply.`,
+    body: `From ${sender}. Open the host app to reply.`,
     severity: "info",
-    source: "jarela",
+    source: "host",
   };
   const agentMessage = [
-    "Jarela system event: bridge_message_received",
+    "Host event: bridge_message_received",
     `bridge_id: ${safeLine(event.bridge_id, 80)}`,
     `sender: ${sender}`,
     `is_group: ${event.is_group === true}`,
@@ -154,20 +154,20 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export class SystemEventPipe {
+export class AgentEventPipe {
   private controller: AbortController | null = null;
   private readonly seen = new Set<string>();
   private forwardQueue: Promise<void> = Promise.resolve();
 
-  constructor(private readonly deps: SystemEventPipeDeps) {}
+  constructor(private readonly deps: AgentEventPipeDeps) {}
 
   start(): void {
     this.stop();
     const settings = this.deps.getSettings();
     if (
-      !settings.systemEventsEnabled ||
-      !settings.systemEventAgentId.trim() ||
-      settings.systemEventTypes.length === 0
+      !settings.agentEvents.enabled ||
+      !settings.agentEvents.agentId.trim() ||
+      settings.agentEvents.types.length === 0
     ) {
       return;
     }
@@ -200,8 +200,8 @@ export class SystemEventPipe {
     settings: PetSettings,
     event: Record<string, unknown>,
   ): void {
-    if (!isSystemEventType(event.type)) return;
-    if (!settings.systemEventTypes.includes(event.type)) return;
+    if (!isAgentEventType(event.type)) return;
+    if (!settings.agentEvents.types.includes(event.type)) return;
 
     const mapped = mapEvent(event);
     if (!mapped) return;
@@ -217,19 +217,19 @@ export class SystemEventPipe {
   }
 
   private async run(settings: PetSettings, signal: AbortSignal): Promise<void> {
-    const base = settings.jarelaUrl.replace(/\/+$/, "");
+    const base = settings.server.url.replace(/\/+$/, "");
     let since = Date.now();
     let backoff = 1_000;
 
     while (!signal.aborted) {
       try {
-        const url = `${base}/api/v1/events?since=${since}`;
+        const url = `${base}${settings.server.eventsPath}?since=${since}`;
         const response = await fetch(url, {
           headers: { accept: "text/event-stream" },
           signal,
         });
         if (!response.ok || !response.body) {
-          throw new Error(`Jarela event stream returned ${response.status}`);
+          throw new Error(`Host event stream returned ${response.status}`);
         }
 
         backoff = 1_000;
@@ -239,7 +239,7 @@ export class SystemEventPipe {
         });
       } catch (error) {
         if (signal.aborted) return;
-        this.deps.log?.("Jarela event stream disconnected", error);
+        this.deps.log?.("Host event stream disconnected", error);
       }
 
       if (!signal.aborted) await sleep(backoff, signal);

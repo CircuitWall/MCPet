@@ -1,8 +1,8 @@
-# jarela-pet
+# MCPet
 
-A thin desktop pet for Jarela. It renders a sprite-sheet pet in a transparent
-Electron window and exposes its actions over MCP, so a Jarela agent can drive
-it without an LLM turn in the pet itself.
+MCPet (formerly jarela-pet) is a thin desktop pet for MCP hosts. It renders a
+sprite-sheet pet in a transparent Electron window and exposes its actions over
+MCP, so an agent host can drive it without an LLM turn in the pet itself.
 
 ## What it does
 
@@ -19,12 +19,15 @@ it without an LLM turn in the pet itself.
   nearby cursor makes the pet creep over and then run home.
 - Single-instance guard enforced across user-data profiles.
 - Speech bubbles.
-- Click hooks: clicking the pet or a bubble can open Jarela.
+- Click the pet to chat with an agent in a small input box above the pet;
+  replies appear in the same box.
+- Outbound webhook events for user input and presence, with configurable
+  destination, headers, event types, and JSON payload templates.
 - Drag to move the window; the pet runs in the drag direction and idles when
   movement stops.
 - MCP-driven smooth movement to a screen coordinate at a chosen speed.
 - Click-through transparent window padding; only the pet sprite and a visible
-  bubble capture the mouse.
+  bubble or chat box capture the mouse.
 - Local loopback control API on `127.0.0.1` with a per-launch bearer token.
 - Stdio MCP bridge (`mcp/server.mjs`) exposing:
   - `pet_status`
@@ -39,7 +42,12 @@ it without an LLM turn in the pet itself.
   - `pet_script`
 
 The pet has no assistant, provider profiles, plugin platform, or marketplace.
-Jarela is the brain; this app is the body.
+The host's agents are the brain; this app is the body. Every host-specific
+value — server URL, webhook destination, reply headers, event types, roles,
+callback field names, and templates — lives in configuration.
+
+See [docs/architecture.md](docs/architecture.md) for the module map, the four
+integration surfaces, invariants, and current structural limits.
 
 ## Run
 
@@ -66,7 +74,9 @@ With GNU Make installed, the same tasks are available as `make` targets:
 | `make build` | `npm run build` |
 | `make start` | `npm run start` (preview built app) |
 | `make deploy` | `npm run deploy`; typecheck, rebuild, stop the running pet, and start the new build |
+| `make test-unit` | `npm run test:unit`; run the Vitest unit suite (settings, webhook templates/coalescing, chat transport, callback API, Markdown) |
 | `make test-integration` | `npm run test:integration`; launch isolated pets and test hover, creep, user status, and idle activities |
+| `make test` | unit tests, then the integration suite |
 | `make typecheck` | `npm run typecheck` |
 | `make check` | alias for `typecheck` |
 | `make mcp` | run the stdio MCP bridge in the foreground |
@@ -80,16 +90,18 @@ With GNU Make installed, the same tasks are available as `make` targets:
 it with winget, chocolatey, or scoop, or run the targets from an environment
 that provides it.
 
-- **Click the pet** → waves and opens `http://127.0.0.1:4312` if Jarela is running.
-- **Click the speech bubble** → opens Jarela.
+- **Click the pet** → waves and opens a small chat box above the pet. Type a
+  message and press Enter to talk to the agent; the reply appears in the same
+  box. Escape closes it.
+- **Click the speech bubble** → opens `launchUrl`.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
   animating faster with faster movement, then idles when you stop.
 - **Right-click → Pet** → switch between installed pet packs.
-- **Right-click** → Open Jarela / Quit.
+- **Right-click** → Open page / Quit.
 
 ## Project config
 
-`jarela-pet.config.json` at the repo root stores defaults shared by the app and
+`mcpet.config.json` at the repo root stores defaults shared by the app and
 the MCP bridge:
 
 ```json
@@ -120,11 +132,81 @@ the MCP bridge:
     "welcomeBack": "defer",
     "idleActivities": "pause"
   },
+  "server": {
+    "url": "http://127.0.0.1:4312",
+    "eventsPath": "/api/v1/events",
+    "threadsPath": "/api/v1/threads"
+  },
+  "webhook": {
+    "enabled": false,
+    "url": "",
+    "requestTimeoutMs": 5000,
+    "replyHeaders": {
+      "url": "X-Reply-Url",
+      "token": "X-Reply-Token",
+      "device": "X-Device-Name"
+    },
+    "events": {
+      "userInput": {
+        "enabled": true,
+        "minIntervalMs": 30000,
+        "template": {
+          "type": "mcpet.user_input",
+          "role": "system",
+          "id": "{{id}}",
+          "data": {
+            "at": "{{at}}",
+            "state": "{{state}}",
+            "idle_for_ms": "{{idleForMs}}"
+          }
+        }
+      },
+      "userPresence": {
+        "enabled": true,
+        "minIntervalMs": 1000,
+        "template": {
+          "type": "mcpet.user_presence",
+          "role": "system",
+          "id": "{{id}}",
+          "data": {
+            "state": "{{state}}",
+            "previous": "{{previousState}}",
+            "present": "{{present}}",
+            "idle_for_ms": "{{idleForMs}}",
+            "away_for_ms": "{{awayForMs}}",
+            "at": "{{at}}"
+          }
+        }
+      }
+    }
+  },
+  "chat": {
+    "enabled": true,
+    "eventType": "mcpet.chat",
+    "role": "device",
+    "deviceName": "MCPet",
+    "replyTimeoutMs": 180000,
+    "callback": {
+      "typeField": "type",
+      "replyType": "reply",
+      "typingType": "typing",
+      "textField": "text",
+      "remoteField": "remote_id",
+      "deliveryIdField": "delivery_id"
+    }
+  },
+  "agentEvents": {
+    "enabled": false,
+    "agentId": "",
+    "threadId": "",
+    "types": ["task_completed", "health_alert"]
+  },
   "launchUrl": "http://127.0.0.1:4312",
-  "openJarelaOnPetClick": true,
-  "openJarelaOnPetDoubleClick": false,
+  "openUrlOnPetClick": true,
+  "openUrlOnPetDoubleClick": false,
+  "openUrlOnBubbleClick": true,
   "mcp": {
-    "serverName": "jarela-pet",
+    "serverName": "mcpet",
     "requestTimeoutMs": 5000
   }
 }
@@ -135,113 +217,92 @@ Behavior settings are grouped into `userStatus` (presence), `petActions`
 while another action is playing). The older flat keys — `awayTimeoutMs`,
 `welcomeBackMessage`, `hoverAction`, `hoverDelayMs`, `hoverMessage`,
 `approachRadiusPx`, `approachDistancePx`, and `idleActivities` — are still
-accepted. Grouped values win when both forms are present.
+accepted. Grouped values win when both forms are present. Legacy
+pre-rename keys from older configs are migrated automatically.
 
-- `defaultPet` — pet pack ID used when no per-user config exists yet. A
-  `config.json` in the user-data directory (see below) takes precedence.
-- `scale` — default pet size multiplier (0.5-3). The window grows with the
-  sprite. Per-user values still override it.
-- `userStatus.awayTimeoutMs` — mouse or keyboard inactivity before the user is
-  considered away, in milliseconds (5000-3600000, default 300000). Per-user
-  values still override it.
-- `userStatus.welcomeBackMessage` — bubble text when the user returns
-  (default `"welcome back!"`, max 280 characters). Per-user values still
-  override it.
-- `petActions.hover.action` — action played when the cursor rests on the pet
-  (default `"jumping"`; empty disables it).
-- `petActions.hover.delayMs` — hover dwell before the action plays
-  (0-60000, default 1500; 0 disables it).
-- `petActions.hover.message` — optional bubble shown with the hover action
-  (default `"boing!"`; empty disables it).
-- `petActions.approach.radiusPx` — cursor distance that *triggers* a creep
-  toward the cursor (0-2000, default 240; 0 disables it). This does not control
-  how far the pet moves.
-- `petActions.approach.distancePx` — how far the pet actually creeps toward
-  the cursor (10-2000, default 60). The pet then runs back to where it started.
-  Increase this to extend the reach; `radiusPx` alone only widens the trigger
-  zone. Long creeps speed up so they finish in roughly five seconds.
-- `petActions.idleActivities` — autonomous one-shot actions (max 16). Each
-  entry has `action`, `minDelayMs`, `maxDelayMs`, `when` (`present`, `away`,
-  or `any`), and optional `durationMs`, `message`, and `messageTtlMs`. Delays
-  are 1000-86400000 ms; durations 100-600000 ms.
-- `petActions.sleepSchedule.enabled` — turn the automatic bedtime on or off.
-  The checked-in project config enables it.
-- `petActions.sleepSchedule.start` / `end` — local 24-hour `HH:MM` window;
-  it may cross midnight (defaults `22:00`-`08:00`). Equal values disable the
-  window.
-- `petActions.sleepSchedule.resleepAfterMs` — how long the pet waits after a
-  user interaction before sleeping again while still inside the window
-  (default 60000). `0` retries on the next scheduler check.
-- `duringAction.hover` — `suppress` (drop the hover while busy), `queue` (play
-  it after the current action), or `interrupt` (replace the action now).
-  Default `suppress`.
-- `duringAction.approach` — `cancel` (agent actions stop a creep) or
-  `continue`. Default `cancel`.
-- `duringAction.welcomeBack` — `defer` (wave after the current action),
-  `suppress` (skip this greeting), or `interrupt` (wave now). Default `defer`.
-- `duringAction.idleActivities` — `pause` (play a due activity after the
-  current action) or `suppress` (skip it and reschedule). Default `pause`.
+Host integration:
+
+- `server.url` — base URL of the host API (default
+  `http://127.0.0.1:4312`).
+- `server.eventsPath` — SSE path for host events, relative to `server.url`
+  (default `/api/v1/events`).
+- `server.threadsPath` — thread API path, relative to `server.url` (default
+  `/api/v1/threads`).
+- `webhook.enabled` — turn the outbound activity webhook on.
+- `webhook.url` — full receiver URL. The on-pet chat box posts to this URL
+  too; it must be loopback because the receiver calls back to the pet's
+  loopback control API.
+- `webhook.requestTimeoutMs` — per-request timeout for webhook POSTs
+  (500-60000, default 5000).
+- `webhook.replyHeaders.url` / `.token` / `.device` — header names the
+  receiver uses to learn the reply URL, bearer token, and device label.
+- `webhook.events.userInput` / `.userPresence` — telemetry events; each has
+  `enabled`, `minIntervalMs` (1000-3600000), and a JSON `template` body.
+  See [Forward user activity](#forward-user-activity).
+- `chat.enabled` — turn the on-pet chat box transport on.
+- `chat.eventType` — routing event type posted for a chat turn (default
+  `mcpet.chat`).
+- `chat.role` — role the receiver should attribute the turn to (default
+  `device`).
+- `chat.deviceName` — device label sent with each delivery.
+- `chat.replyTimeoutMs` — how long to wait for the reply callback
+  (1000-3600000, default 180000).
+- `chat.callback.typeField` / `.replyType` / `.typingType` / `.textField` /
+  `.remoteField` / `.deliveryIdField` — field names and values in the
+  receiver's callback body, so any receiver's wire shape can be mapped.
+  See [Chat with an agent](#chat-with-an-agent).
+- `agentEvents.enabled` — forward host events to an agent.
+- `agentEvents.agentId` / `.threadId` — target agent and optional thread.
+- `agentEvents.types` — host event types to forward (`task_completed`,
+  `health_alert`, `bridge_message_received`).
 - `launchUrl` — URL opened by pet and bubble clicks. Supports `http:`,
-  `https:`, and custom protocol handlers such as `jarela://open`. `file:`,
+  `https:`, and custom protocol handlers such as `myapp://open`. `file:`,
   `javascript:`, `data:`, `vbscript:`, and `about:` are rejected.
-- `openJarelaOnPetClick`, `openJarelaOnPetDoubleClick` — default click-launch
-  behavior. Per-user values in `config.json` still override them.
-- `mcp.serverName` — name the stdio bridge registers with Jarela.
+- `openUrlOnPetClick`, `openUrlOnPetDoubleClick`, `openUrlOnBubbleClick` —
+  default click behavior. Per-user values in `config.json` still override
+  them.
+- `mcp.serverName` — name the stdio bridge registers with the host.
 - `mcp.requestTimeoutMs` — timeout for bridge calls to the control API
   (100-60000 ms).
 
-Both processes read the file at startup, so restart the app or Jarela's MCP
+Both processes read the file at startup, so restart the app or the host's MCP
 client after editing it. If you already have a user-data `config.json`, its
 values win over the project defaults; delete that file or edit its grouped
 settings to change the behavior.
 
-## Connect to Jarela
+## Connect to an MCP host
 
 1. Start the pet (`npm run dev` or a built app).
-2. Add a stdio MCP server in Jarela.
+2. Add a stdio MCP server in your host.
 
-**Jarela MCP panel:** set Name to `jarela-pet`, Transport to `stdio`, and put
-only this object in **Advanced spec (JSON)**:
-
-```json
-{
-  "command": "node",
-  "args": ["C:\\Users\\andre\\workspace\\jarela-pet\\mcp\\server.mjs"]
-}
-```
-
-Do **not** paste the wrapper (`name`, `transport`, `enabled`, `spec`) into the
-advanced spec field — the panel adds those fields itself.
-
-**Direct API body:** if you call `POST /api/v1/mcp-servers` yourself, send the
-full wrapper:
+Most hosts accept a standard `mcpServers` entry (or an equivalent panel with
+Name / Transport / command fields):
 
 ```json
 {
-  "name": "jarela-pet",
-  "transport": "stdio",
-  "enabled": true,
-  "spec": {
-    "command": "node",
-    "args": ["C:\\Users\\andre\\workspace\\jarela-pet\\mcp\\server.mjs"]
+  "mcpServers": {
+    "mcpet": {
+      "command": "node",
+      "args": ["C:\\path\\to\\mcpet\\mcp\\server.mjs"]
+    }
   }
 }
 ```
 
-Newer Jarela builds also normalize a full wrapper or a standard
-`{ "mcpServers": { "name": { "command": ... } } }` config automatically; the
-stored MCP row always becomes the inner spec.
+Use the absolute path to this repository's `mcp/server.mjs`. If your host has
+an MCP panel with an advanced JSON spec, paste only the inner
+`{"command": ..., "args": [...]}` object; the panel adds its own wrapper.
 
 The bridge reads the app's runtime file automatically:
 
-- Windows: `%APPDATA%\jarela-pet\runtime.json`
-- macOS: `~/Library/Application Support/jarela-pet/runtime.json`
-- Linux: `~/.config/jarela-pet/runtime.json`
+- Windows: `%APPDATA%\mcpet\runtime.json`
+- macOS: `~/Library/Application Support/mcpet/runtime.json`
+- Linux: `~/.config/mcpet/runtime.json`
 
-It contains the chosen loopback port and a per-launch bearer token. You can
-override with `JARELA_PET_URL` and `JARELA_PET_TOKEN`. The app rewrites this
+It contains the chosen loopback port and a per-launch bearer token. Override
+the lookup with `MCPET_URL` and `MCPET_TOKEN` if needed. The app rewrites this
 file every 5 seconds while running, and the bridge re-reads it per call, so a
-pet restart recovers without restarting Jarela. Run
+pet restart recovers without restarting the host. Run
 `npm run smoke:reconnect` to exercise that path against fake pets.
 
 3. Enable the `pet_*` tools on the agent.
@@ -249,8 +310,99 @@ pet restart recovers without restarting Jarela. Run
 
 ```text
 Call pet_status, then pet_act with action_id "waving", then pet_say with
-"Hello from Jarela."
+"Hello from the pet."
 ```
+
+## Chat with an agent
+
+Clicking the pet opens a small input box above it. Type a message and press
+Enter; Escape closes it. The pet does **not** write into host threads. It
+posts one chat event (default type `mcpet.chat`, role `device`) to
+`webhook.url`, attaching a per-delivery reply callback:
+
+- The receiver's route for the chat event type decides the agent. For a
+  webhook bridge, a route with remote id `mcpet*`/`mcpet.chat` and
+  **respond to: Device / companion chat** delivers the reply; `silent_mode`
+  still suppresses it.
+- The receiver renders the turn in that agent's thread with its normal bridge
+  card and channel-scoped history. The pet's message is device-originated, not
+  foreground chat input.
+- The pet's control API (`POST /api/chat/callback`) receives the reply,
+  authenticated by the per-launch token sent in the configured reply-token
+  header. The field names and the reply/typing values are configured in
+  `chat.callback`; replies are final-text only (no deltas) unless the receiver
+  streams them.
+- Agent replies render as GitHub-flavored Markdown: emphasis, lists, fenced
+  code, tables, blockquotes, and links. Raw HTML and images are stripped
+  before insertion (DOMPurify); links open through the same validated URL
+  bridge as bubbles.
+- `webhook.url` must point at the receiver and be loopback (the callback is
+  loopback). `chat.enabled` turns the box's transport on; `webhook.enabled`
+  only controls the telemetry events. If no route matches the chat event
+  type, the box shows an error instead of hanging.
+- An agent-driven action — `pet_act`, `pet_say`, `pet_look`, `pet_move`
+  travel, `pet_stop`, a script step, or a notification — dismisses the chat
+  box unless the input is focused (the user is typing). A closed box keeps
+  the draft for the next open.
+- `openUrlOnPetClick: false` makes pet clicks wave without opening the box.
+  `openUrlOnPetDoubleClick: true` makes a double-click open `launchUrl`
+  instead.
+
+## Forward user activity
+
+The pet can POST user input and presence transitions to any HTTP receiver,
+using the JSON body you configure. Two events are available:
+
+- `userInput` — new mouse or keyboard input was observed on the machine,
+  coalesced by `minIntervalMs` (default 30 s). The input that ends an away
+  period is reported as the presence return event instead of a separate
+  `userInput`.
+- `userPresence` — the user became present or away. Away is decided by
+  `userStatus.awayTimeoutMs`, the same threshold the pet uses for its own
+  reactions.
+
+Both are off until `webhook.enabled` is true and `url` points at a receiver.
+Configure it in `mcpet.config.json` (or the user `config.json`):
+
+```json
+"webhook": {
+  "enabled": true,
+  "url": "http://127.0.0.1:4312/api/v1/bridges/<bridge-id>/webhook",
+  "replyHeaders": {
+    "url": "X-Reply-Url",
+    "token": "X-Reply-Token",
+    "device": "X-Device-Name"
+  }
+}
+```
+
+The checked-in config contains the full default templates for both events;
+omitting `events` keeps them. The reply headers are only needed by the chat
+box; telemetry deliveries carry no reply target. If your receiver uses
+different header names, set them here.
+
+### Payload templates
+
+Each event's `template` is a JSON value rendered with `{{placeholder}}`
+substitution and POSTed as the request body. A string that is exactly one
+placeholder keeps its JSON type, so `"idle_for_ms": "{{idleForMs}}"` posts a
+number; placeholders embedded in text are stringified. Unknown placeholders
+are left as-is. Bodies over 64 KiB are skipped.
+
+| Placeholder | Value |
+| --- | --- |
+| `{{event}}` | `userInput` or `userPresence` |
+| `{{at}}` | ISO-8601 UTC timestamp |
+| `{{timestamp}}` | epoch milliseconds |
+| `{{id}}` | unique delivery id (safe to pass as a delivery id) |
+| `{{state}}` | `active`, `idle`, or `away` |
+| `{{present}}` | `true` while the user is present |
+| `{{away}}` | `true` while the user is away |
+| `{{previousState}}` | state before the transition, or `null` |
+| `{{idleForMs}}` | milliseconds since the last system-wide input |
+| `{{awayForMs}}` | away duration; on a return it is the completed span; `null` when present |
+
+Nothing is posted while `webhook.enabled` is false or the URL is not `http(s)`.
 
 ## MCP tools
 
@@ -267,7 +419,7 @@ Call pet_status, then pet_act with action_id "waving", then pet_say with
 | `pet_event` | `{ event_type, message?, duration_ms?, message_ttl_ms? }` | Semantic status: `thinking`, `working`, `editing`, `running`, `testing`, `waiting`, `waving`, `success`, `error`, `celebrating` |
 | `pet_script` | `{ steps, loop?, name? }` | Run a timed sequence of actions and bubbles; each step has an action (or semantic event), optional message, and duration |
 
-`pet_event` is the intended hook for a Jarela presence bridge: map active runs,
+`pet_event` is the intended hook for a host presence bridge: map active runs,
 dreaming, and task completion to semantic events without an LLM turn.
 
 ### Scripts and action durations
@@ -369,27 +521,48 @@ Settings live in `config.json` beside `runtime.json`:
     "welcomeBack": "defer",
     "idleActivities": "pause"
   },
+  "webhook": {
+    "enabled": true,
+    "url": "http://127.0.0.1:4312/api/v1/bridges/<bridge-id>/webhook",
+    "events": { "userInput": { "...": "see project config above" } }
+  },
+  "chat": { "enabled": true, "eventType": "mcpet.chat" },
   "launchUrl": "http://127.0.0.1:4312",
-  "openJarelaOnPetClick": true,
-  "openJarelaOnPetDoubleClick": false,
-  "openJarelaOnBubbleClick": true,
+  "openUrlOnPetClick": true,
+  "openUrlOnPetDoubleClick": false,
+  "openUrlOnBubbleClick": true,
   "alwaysOnTop": true
 }
 ```
 
-The app writes this grouped shape. Existing flat behavior keys are still read
-and are migrated the next time settings are saved.
+The app writes this grouped shape. Existing flat behavior keys and legacy
+pre-rename keys are still read and are migrated the next time settings are
+saved. `webhook` is stored with its full templates; the entry above is
+abbreviated.
 
+- `server`: host base URL and endpoint paths; see
+  [Project config](#project-config).
 - `scale`: pet size multiplier from 0.5 to 3. The window resizes to fit the
   scaled sprite.
-- `launchUrl`: URL opened by the click actions. Any absolute URL is accepted,
-  including custom protocol handlers such as `jarela://open`; `file:`,
-  `javascript:`, `data:`, `vbscript:`, and `about:` are rejected.
-- `openJarelaOnPetClick`: clicking the pet waves and opens `launchUrl`.
-- `openJarelaOnPetDoubleClick`: double-clicking the pet opens `launchUrl`.
-  Enabling it delays single-click launches by ~300 ms so the two gestures can be
-  told apart; the default `false` keeps single-click launches immediate.
-- `openJarelaOnBubbleClick`: clicking a speech bubble with no attached URL opens
+- `webhook`: outbound user input and presence events; see
+  [Forward user activity](#forward-user-activity). Its `url` is also what the
+  on-pet chat box posts to; the receiver's route for the chat event type
+  decides the agent. See [Chat with an agent](#chat-with-an-agent).
+- `chat`: on-pet chat transport (event type, role, device label, reply
+  timeout, callback field mapping).
+- `agentEvents`: forward host events to an agent (agent id, thread id, event
+  types).
+- `launchUrl`: URL opened by the double-click and bubble click actions. Any
+  absolute URL is accepted, including custom protocol handlers such as
+  `myapp://open`; `file:`, `javascript:`, `data:`, `vbscript:`, and `about:`
+  are rejected.
+- `openUrlOnPetClick`: clicking the pet waves and opens the chat box.
+  Set it to `false` to make a click wave only.
+- `openUrlOnPetDoubleClick`: double-clicking the pet opens `launchUrl`
+  instead of the chat box. Enabling it delays the second click by ~300 ms so
+  the two gestures can be told apart; the default `false` keeps the chat
+  immediate.
+- `openUrlOnBubbleClick`: clicking a speech bubble with no attached URL opens
   `launchUrl`.
 - `pet_say` can attach one URL to a bubble. Clicking that bubble opens the URL
   instead; it uses the same scheme filter as `launchUrl`.
@@ -485,9 +658,16 @@ where the character already has its eyes closed:
 The Claude pack declares `move_right`, `move_left`, `wave`, `bounce`, `sad`,
 `celebrate`, `dance`, and `sleep`. Its `celebrate` set jumps first and then
 waves; `dance` loops the same sequence; `sleep` uses the closed-eye waiting
-cells at x=1 and x=5, row 6. The Pikachu pack declares its own `sleep` using
-the six waiting cells in row 6. A pack without a `sleep` animation has no
-sleep action in `pet_actions`.
+cells at x=1 and x=5, row 6.
+
+The Pikachu atlas does not follow the standard row order, so its pack remaps
+the standard actions: the run cycles face left on row 1 and right on row 3,
+the arms-up greeting on row 2 is `waving`, the electric poses on row 5 are
+`running` (work), the calm sitting row 7 is `waiting`/`review`, and the sad
+cells at x=4-5 of row 6 are `failed`. It also declares `dance` (row 8) and
+`bounce` (row 4), and `sleep` using the four closed-eye cells at x=0-3, row 6
+(the two rightmost cells of that row are crying, not sleeping). A pack without
+a `sleep` animation has no sleep action in `pet_actions`.
 
 ### Gaze
 
@@ -655,6 +835,27 @@ Rows follow the standard layout:
 | 9 | look directions 0°–157.5° (V2, 8) |
 | 10 | look directions 180°–337.5° (V2, 8) |
 
+## Unit tests
+
+`npm run test:unit` (or `make test-unit`) runs Vitest over `src/**/*.test.ts`
+with no Electron process and no OS automation:
+
+- `settings.test.ts` — project/stored config parsing, bounds, grouped-vs-flat
+  behavior keys, webhook template cloning, and serialized round-trips.
+- `webhook.test.ts` — template rendering (type-preserving placeholders)
+  and the coalescing state machine: presence transitions, away suppression,
+  input detection, `minIntervalMs` throttling, disabled events, invalid URLs.
+- `chat.test.ts` — the bridge-only chat transport: device event + reply
+  headers, callback completion (including callbacks that beat the HTTP
+  response), duplicate/late callbacks, unrouted/HTTP/timeout failures, busy
+  guard, and missing configuration.
+- `control-api.test.ts` — the token-authenticated `POST /api/chat/callback`
+  route against a live loopback server.
+- `markdown.test.ts` — GFM rendering and DOMPurify stripping of scripts,
+  images, inline styles, and `javascript:` links (jsdom).
+
+`npm test` runs the unit suite and then the Windows integration suite.
+
 ## Integration tests
 
 `npm run test:integration` (or `make test-integration`) builds the app and
@@ -692,6 +893,13 @@ interaction tests.
 - A second launch exits instead of creating another pet. Electron's per-profile
   lock is backed by a shared `instance.lock` in the app-data directory, so even
   a launch with a different `--user-data-dir` cannot duplicate the pet.
+- The chat box sends only the text the user typed to the configured webhook
+  default) and streams the reply back. It never reads the content of system
+  input.
+- The webhook integration posts timing metadata only — state, presence, idle
+  and away durations, timestamps — to the configured `http(s)` URL, shaped by
+  the configured template. It never posts keystrokes, window titles, or other
+  application content.
 
 ## Known gaps / roadmap
 
@@ -704,7 +912,7 @@ interaction tests.
 - Tray icon and start-at-login.
 - Config UI (currently a JSON file).
 - Packaging with electron-builder.
-- Jarela presence bridge (run state, dreaming, task notifications) using
+- Host presence bridge (run state, dreaming, task notifications) using
   `pet_event`.
 - Tests around the control API and bridge.
 

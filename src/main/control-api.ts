@@ -9,7 +9,7 @@ import {
   MAX_ACTION_DURATION_MS,
   MAX_SCRIPT_STEPS,
   MIN_ACTION_DURATION_MS,
-  SYSTEM_EVENT_TYPES,
+  AGENT_EVENT_TYPES,
   isLaunchableUrl,
   type CompanionEventType,
   type NotificationInput,
@@ -23,7 +23,7 @@ import {
   type PetScriptStep,
   type PetSettings,
   type RuntimeFile,
-  type SystemEventType,
+  type AgentEventType,
 } from "../shared/types";
 
 const DEFAULT_PORT = 4380;
@@ -59,12 +59,14 @@ export interface ControlApiDeps {
     notificationId: string,
     choiceId: string,
   ): Promise<{ ok: boolean; error?: string }>;
-  subscribeSystemEvents(input: {
+  subscribeAgentEvents(input: {
     agentId: string;
     threadId?: string | null;
-    eventTypes?: SystemEventType[];
+    eventTypes?: AgentEventType[];
   }): Promise<PetSettings>;
-  unsubscribeSystemEvents(): Promise<PetSettings>;
+  unsubscribeAgentEvents(): Promise<PetSettings>;
+  /** Bridge reply/typing callback for the on-pet chat panel. */
+  chatCallback(payload: Record<string, unknown>): boolean;
 }
 
 export interface ControlApi {
@@ -93,8 +95,8 @@ function isEventType(value: unknown): value is CompanionEventType {
   return typeof value === "string" && (COMPANION_EVENT_TYPES as readonly string[]).includes(value);
 }
 
-function isSystemEventType(value: unknown): value is SystemEventType {
-  return typeof value === "string" && (SYSTEM_EVENT_TYPES as readonly string[]).includes(value);
+function isAgentEventType(value: unknown): value is AgentEventType {
+  return typeof value === "string" && (AGENT_EVENT_TYPES as readonly string[]).includes(value);
 }
 
 function notificationSeverity(value: unknown): NotificationSeverity | undefined {
@@ -331,7 +333,7 @@ export async function startControlApi(
       const url = new URL(req.url ?? "/", `http://${host}`);
 
       if (req.method === "GET" && url.pathname === "/api/health") {
-        json(res, 200, { ok: true, app: "jarela-pet" });
+        json(res, 200, { ok: true, app: "mcpet" });
         return;
       }
 
@@ -342,6 +344,16 @@ export async function startControlApi(
 
       if (req.method === "GET" && url.pathname === "/api/status") {
         json(res, 200, await deps.getStatus());
+        return;
+      }
+
+      // The configured bridge posts the routed agent's reply (or a typing
+      // hint) here. The bearer token is the per-launch control token the
+      // bridge received in the configured reply-token header.
+      if (req.method === "POST" && url.pathname === "/api/chat/callback") {
+        const body = await readJson(req);
+        const handled = deps.chatCallback(body);
+        json(res, 200, { ok: true, handled });
         return;
       }
 
@@ -619,13 +631,13 @@ export async function startControlApi(
           typeof body.thread_id === "string" && body.thread_id.trim()
             ? body.thread_id.trim().slice(0, 200)
             : null;
-        let eventTypes: SystemEventType[] | undefined;
+        let eventTypes: AgentEventType[] | undefined;
         if (body.event_types !== undefined) {
           if (!Array.isArray(body.event_types)) {
             json(res, 400, { ok: false, error: "event_types must be an array" });
             return;
           }
-          const invalid = body.event_types.find((entry) => !isSystemEventType(entry));
+          const invalid = body.event_types.find((entry) => !isAgentEventType(entry));
           if (invalid !== undefined) {
             json(res, 400, {
               ok: false,
@@ -633,9 +645,9 @@ export async function startControlApi(
             });
             return;
           }
-          eventTypes = body.event_types as SystemEventType[];
+          eventTypes = body.event_types as AgentEventType[];
         }
-        const settings = await deps.subscribeSystemEvents({
+        const settings = await deps.subscribeAgentEvents({
           agentId,
           threadId,
           eventTypes,
@@ -645,7 +657,7 @@ export async function startControlApi(
       }
 
       if (req.method === "POST" && url.pathname === "/api/unsubscribe-events") {
-        const settings = await deps.unsubscribeSystemEvents();
+        const settings = await deps.unsubscribeAgentEvents();
         json(res, 200, { ok: true, settings });
         return;
       }

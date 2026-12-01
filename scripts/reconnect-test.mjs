@@ -5,9 +5,9 @@ import os from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const temp = mkdtempSync(join(os.tmpdir(), "jarela-pet-reconnect-"));
+const temp = mkdtempSync(join(os.tmpdir(), "mcpet-reconnect-"));
 const appData = join(temp, "appdata");
-const runtimeDir = join(appData, "jarela-pet");
+const runtimeDir = join(appData, "mcpet");
 mkdirSync(runtimeDir, { recursive: true });
 
 function startFakePet(id) {
@@ -16,7 +16,7 @@ function startFakePet(id) {
       if (req.url === "/api/status") {
         const value = {
           ok: true,
-          app: "jarela-pet",
+          app: "mcpet",
           version: "test",
           pet: {
             id,
@@ -65,13 +65,13 @@ const transport = new StdioClientTransport({
   env: {
     ...process.env,
     APPDATA: appData,
-    JARELA_PET_URL: "",
-    JARELA_PET_TOKEN: "",
+    MCPET_URL: "",
+    MCPET_TOKEN: "",
   },
 });
 transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
 
-const client = new Client({ name: "jarela-pet-reconnect", version: "0.1.0" });
+const client = new Client({ name: "mcpet-reconnect", version: "0.1.0" });
 
 async function status() {
   const result = await client.callTool({ name: "pet_status", arguments: {} });

@@ -7,20 +7,20 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-if (process.env.JARELA_PET_DEBUG === "1") {
+if (process.env.MCPET_DEBUG === "1") {
   console.error(
-    "[jarela-pet-mcp] boot",
+    "[mcpet-mcp] boot",
     process.cwd(),
     process.env.APPDATA,
-    process.env.JARELA_PET_DEBUG,
+    process.env.MCPET_DEBUG,
   );
 }
 
 process.on("uncaughtException", (error) => {
-  console.error("[jarela-pet-mcp] uncaught exception:", error);
+  console.error("[mcpet-mcp] uncaught exception:", error);
 });
 process.on("unhandledRejection", (error) => {
-  console.error("[jarela-pet-mcp] unhandled rejection:", error);
+  console.error("[mcpet-mcp] unhandled rejection:", error);
 });
 
 const EVENT_TYPES = [
@@ -102,7 +102,7 @@ const SCRIPT_STEP_SCHEMA = z
   );
 
 const DEFAULT_MCP_CONFIG = {
-  serverName: "jarela-pet",
+  serverName: "mcpet",
   requestTimeoutMs: 5_000,
 };
 
@@ -114,7 +114,7 @@ function readMcpConfig() {
     const configPath = join(
       dirname(fileURLToPath(import.meta.url)),
       "..",
-      "jarela-pet.config.json",
+      "mcpet.config.json",
     );
     const raw = JSON.parse(readFileSync(configPath, "utf8"));
     const mcp = raw && typeof raw === "object" ? raw.mcp : undefined;
@@ -135,20 +135,20 @@ const MCP_CONFIG = readMcpConfig();
 
 function userDataDir() {
   if (process.platform === "win32") {
-    return join(process.env.APPDATA ?? join(os.homedir(), "AppData", "Roaming"), "jarela-pet");
+    return join(process.env.APPDATA ?? join(os.homedir(), "AppData", "Roaming"), "mcpet");
   }
   if (process.platform === "darwin") {
-    return join(os.homedir(), "Library", "Application Support", "jarela-pet");
+    return join(os.homedir(), "Library", "Application Support", "mcpet");
   }
-  return join(process.env.XDG_CONFIG_HOME ?? join(os.homedir(), ".config"), "jarela-pet");
+  return join(process.env.XDG_CONFIG_HOME ?? join(os.homedir(), ".config"), "mcpet");
 }
 
 function readRuntime() {
   try {
     return JSON.parse(readFileSync(join(userDataDir(), "runtime.json"), "utf8"));
   } catch {
-    if (process.env.JARELA_PET_DEBUG === "1") {
-      console.error("[jarela-pet-mcp] runtime not readable from", userDataDir());
+    if (process.env.MCPET_DEBUG === "1") {
+      console.error("[mcpet-mcp] runtime not readable from", userDataDir());
     }
     return null;
   }
@@ -159,8 +159,8 @@ function sleep(ms) {
 }
 
 async function connection() {
-  const envUrl = process.env.JARELA_PET_URL?.trim() || null;
-  const envToken = process.env.JARELA_PET_TOKEN?.trim() || null;
+  const envUrl = process.env.MCPET_URL?.trim() || null;
+  const envToken = process.env.MCPET_TOKEN?.trim() || null;
   let runtime = readRuntime();
 
   // The app writes runtime.json as it starts. If a tool call lands in the gap
@@ -174,8 +174,8 @@ async function connection() {
     }
   }
 
-  if (process.env.JARELA_PET_DEBUG === "1") {
-    console.error("[jarela-pet-mcp] connection", {
+  if (process.env.MCPET_DEBUG === "1") {
+    console.error("[mcpet-mcp] connection", {
       envUrl,
       envToken,
       runtime,
@@ -186,7 +186,7 @@ async function connection() {
   const baseUrl = envUrl ?? (runtime ? `http://127.0.0.1:${runtime.port}` : null);
   const token = envToken ?? runtime?.token ?? null;
   if (!baseUrl || !token) {
-    throw new Error("Jarela Pet is not running (runtime.json not found). Start the pet app first.");
+    throw new Error("MCPet is not running (runtime.json not found). Start the pet app first.");
   }
   return { baseUrl, token };
 }
@@ -219,7 +219,7 @@ async function request(path, options = {}) {
       // A pet restart rotates the bearer token. Re-read runtime.json before
       // surfacing a 401, and keep waiting through short restarts.
       if (response.status === 401) {
-        lastError = new Error(data.error ?? "Jarela Pet rejected the bearer token");
+        lastError = new Error(data.error ?? "MCPet rejected the bearer token");
         if (attempt < maxAttempts - 1) {
           await sleep(RETRY_DELAYS_MS[attempt]);
           continue;
@@ -228,7 +228,7 @@ async function request(path, options = {}) {
       }
 
       if (!response.ok || data.ok === false) {
-        throw new Error(data.error ?? `Jarela Pet HTTP ${response.status}`);
+        throw new Error(data.error ?? `MCPet HTTP ${response.status}`);
       }
       return data;
     } catch (error) {
@@ -270,7 +270,7 @@ const server = new McpServer({ name: MCP_CONFIG.serverName, version: "0.1.0" });
 
 server.tool(
   "pet_status",
-  "Report whether the Jarela Pet app is running, which pet is active, and what it is doing. Includes the current action with its duration and time remaining, and the running script (step index, current step, message, and progress) when one is active. Also reports user status based on system-wide mouse and keyboard activity: userStatus.atComputer, userStatus.state (active/idle/away), userStatus.idleForMs, and the away timeout. Call this first if you are unsure the pet is available.",
+  "Report whether the MCPet app is running, which pet is active, and what it is doing. Includes the current action with its duration and time remaining, and the running script (step index, current step, message, and progress) when one is active. Also reports user status based on system-wide mouse and keyboard activity: userStatus.atComputer, userStatus.state (active/idle/away), userStatus.idleForMs, and the away timeout. Call this first if you are unsure the pet is available.",
   {},
   { readOnlyHint: true, idempotentHint: true },
   async () => tool(() => request("/api/status")),
@@ -344,7 +344,7 @@ server.tool(
 
 server.tool(
   "pet_event",
-  "Set a semantic companion status on the pet: thinking, working, editing, running, testing, waiting, waving, success, error, or celebrating. Maps to an animation and optionally shows a short bubble. Use duration_ms to hold the status animation longer (it loops until then) and message_ttl_ms to control the bubble. Use pet_event for Jarela run/task/dream status mirroring; use pet_script for multi-step sequences.",
+  "Set a semantic companion status on the pet: thinking, working, editing, running, testing, waiting, waving, success, error, or celebrating. Maps to an animation and optionally shows a short bubble. Use duration_ms to hold the status animation longer (it loops until then) and message_ttl_ms to control the bubble. Use pet_event for host run/task/dream status mirroring; use pet_script for multi-step sequences.",
   {
     event_type: z.enum(EVENT_TYPES).describe("Semantic status event."),
     message: z.string().trim().max(280).optional().describe("Optional short bubble text."),
