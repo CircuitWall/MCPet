@@ -549,6 +549,9 @@ abbreviated.
 
 ## Sprite format
 
+For a step-by-step walkthrough of creating a pack and extending its action
+set, see [docs/custom-pets.md](docs/custom-pets.md).
+
 Installed pets live under `src/renderer/public/pets/<id>/`:
 
 ```text
