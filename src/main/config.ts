@@ -5,7 +5,9 @@ import {
   defaultSettings,
   migrateLegacyConfig,
   normalizeSettings,
+  projectMcpSettings,
   serializedSettings,
+  type McpProjectSettings,
   type ProjectConfig,
   type StoredSettings,
 } from "./settings";
@@ -37,6 +39,11 @@ function readProjectConfig(): ProjectConfig {
   } catch {
     return {};
   }
+}
+
+/** Name and settings the stdio bridge registers with the host. */
+export function loadProjectMcpSettings(): McpProjectSettings {
+  return projectMcpSettings(readProjectConfig());
 }
 
 /**

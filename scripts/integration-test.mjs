@@ -204,10 +204,6 @@ async function main() {
         petActions: {
           sleepSchedule: { enabled: false },
         },
-        launchUrl: "http://127.0.0.1:4312",
-        openUrlOnPetClick: true,
-        openUrlOnPetDoubleClick: false,
-        openUrlOnBubbleClick: true,
         alwaysOnTop: true,
         server: { url: "http://127.0.0.1:4312" },
         systemEventsEnabled: false,
@@ -538,8 +534,18 @@ async function main() {
     console.log("PASS away detection + welcome back");
 
     // The input that ends an away period is folded into the presence event,
-    // so wait for a fresh idle gap and inject a distinct input.
-    await sleep(1_600);
+    // so wait until the pet reports the user as idle, then inject a distinct
+    // input. Input events are only posted for the first input after an idle
+    // period.
+    await waitFor(
+      "idle state before webhook input",
+      async () => {
+        const value = await status();
+        return value.userStatus.state === "idle" ? value : null;
+      },
+      6_000,
+      100,
+    );
     nudgeMouse();
 
     // 2f. The webhook integration posts presence transitions and user input.

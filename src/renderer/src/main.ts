@@ -15,7 +15,6 @@ import {
 import { renderMarkdown } from "./markdown";
 
 const DEFAULT_BUBBLE_TTL_MS = 4_000;
-const DOUBLE_CLICK_WINDOW_MS = 300;
 const DRAG_IDLE_MS = 140;
 const DRAG_RUN_MIN_SPEED = 0.06;
 const DRAG_MAX_RATE = 2.5;
@@ -64,7 +63,6 @@ let animationFrame = 0;
 let bubbleTimer: number | null = null;
 let bubbleUrl: string | null = null;
 let activeNotification: PetNotification | null = null;
-let petClickTimer: number | null = null;
 let lookIndex: number | null = null;
 let lookTimer: number | null = null;
 let autoLookIndex: number | null = null;
@@ -546,23 +544,8 @@ async function loadBootstrap(): Promise<void> {
   }
 }
 
-async function openLaunchUrl(): Promise<void> {
-  try {
-    await window.mcpet.openLaunchUrl();
-  } catch {
-    // Opening the launch URL is best-effort; the pet stays usable.
-  }
-}
-
 function sendResult(result: PetCommandResult): void {
   window.mcpet.sendResult(result);
-}
-
-function cancelPetClickTimer(): void {
-  if (petClickTimer !== null) {
-    window.clearTimeout(petClickTimer);
-    petClickTimer = null;
-  }
 }
 
 function scrollChat(): void {
@@ -711,25 +694,7 @@ function handleChatEvent(event: PetChatEvent): void {
 
 function handlePetClick(): void {
   setAction("waving");
-
-  if (petClickTimer !== null) {
-    cancelPetClickTimer();
-    if (settings.openUrlOnPetDoubleClick) {
-      closeChat();
-      void openLaunchUrl();
-    }
-    return;
-  }
-
-  if (settings.openUrlOnPetClick) toggleChat();
-
-  // A single click may become half of a double click; arm the window only
-  // when the second click has something to do.
-  if (settings.openUrlOnPetDoubleClick) {
-    petClickTimer = window.setTimeout(() => {
-      petClickTimer = null;
-    }, DOUBLE_CLICK_WINDOW_MS);
-  }
+  toggleChat();
 }
 
 pet.addEventListener("pointerdown", (event) => {
@@ -769,7 +734,6 @@ pet.addEventListener("pointermove", (event) => {
 
   if (!dragging.moved && Math.abs(event.screenX - dragging.startX) + Math.abs(event.screenY - dragging.startY) > 4) {
     dragging.moved = true;
-    cancelPetClickTimer();
     setAction("idle");
   }
 
@@ -832,11 +796,7 @@ window.mcpet.onChatEvent(handleChatEvent);
 
 bubble.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (bubbleUrl) {
-    void window.mcpet.openUrl(bubbleUrl);
-    return;
-  }
-  if (settings.openUrlOnBubbleClick) void openLaunchUrl();
+  if (bubbleUrl) void window.mcpet.openUrl(bubbleUrl);
 });
 
 window.addEventListener("contextmenu", (event) => {
@@ -1101,7 +1061,6 @@ void start();
 window.addEventListener("beforeunload", () => {
   cancelAnimationFrame(animationFrame);
   if (bubbleTimer !== null) window.clearTimeout(bubbleTimer);
-  cancelPetClickTimer();
   clearLookTimer();
   clearDragIdleTimer();
 });

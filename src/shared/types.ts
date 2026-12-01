@@ -434,10 +434,6 @@ export interface PetSettings {
   scale: number;
   /** Host API base URL and endpoint paths. */
   server: ServerSettings;
-  launchUrl: string;
-  openUrlOnPetClick: boolean;
-  openUrlOnPetDoubleClick: boolean;
-  openUrlOnBubbleClick: boolean;
   alwaysOnTop: boolean;
   /** Cursor inactivity before the user is considered away, in milliseconds. */
   awayTimeoutMs: number;
@@ -679,6 +675,9 @@ export const DEFAULT_AGENT_EVENTS = deepFreeze<AgentEventsSettings>({
   types: [...DEFAULT_AGENT_EVENT_TYPES],
 });
 
+/** Project-config server name used when `mcp.serverName` is unset. */
+export const DEFAULT_MCP_SERVER_NAME = "mcpet";
+
 const BLOCKED_LAUNCH_PROTOCOLS = new Set([
   "file:",
   "javascript:",
@@ -709,10 +708,6 @@ export const DEFAULT_SETTINGS: PetSettings = {
   activePetId: "placeholder",
   scale: 1.5,
   server: DEFAULT_SERVER,
-  launchUrl: "http://127.0.0.1:4312",
-  openUrlOnPetClick: true,
-  openUrlOnPetDoubleClick: false,
-  openUrlOnBubbleClick: true,
   alwaysOnTop: true,
   awayTimeoutMs: DEFAULT_AWAY_TIMEOUT_MS,
   welcomeBackMessage: "welcome back!",
