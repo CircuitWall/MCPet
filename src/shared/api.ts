@@ -16,7 +16,6 @@ export interface McpetApi {
   getBootstrap(): Promise<PetBootstrap>;
   saveSettings(patch: Partial<PetSettings>): Promise<PetSettings>;
   onSettingsChanged(callback: (settings: PetSettings) => void): () => void;
-  openLaunchUrl(): Promise<boolean>;
   openUrl(url: string): Promise<boolean>;
   setHitRegions(regions: {
     pet: { x: number; y: number; width: number; height: number };

@@ -111,10 +111,6 @@
     "threadId": "",
     "types": ["task_completed", "health_alert"]
   },
-  "launchUrl": "http://127.0.0.1:4312",
-  "openUrlOnPetClick": true,
-  "openUrlOnPetDoubleClick": false,
-  "openUrlOnBubbleClick": true,
   "mcp": {
     "serverName": "mcpet",
     "requestTimeoutMs": 5000

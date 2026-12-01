@@ -90,14 +90,16 @@ With GNU Make installed, the same tasks are available as `make` targets:
 it with winget, chocolatey, or scoop, or run the targets from an environment
 that provides it.
 
-- **Click the pet** → waves and opens a small chat box above the pet. Type a
-  message and press Enter to talk to the agent; the reply appears in the same
+- **Click the pet** → waves and toggles a small chat box above the pet. Type
+  a message and press Enter to talk to the agent; the reply appears in the same
   box. Escape closes it.
-- **Click the speech bubble** → opens `launchUrl`.
+- **Click a speech bubble** → opens the URL attached by `pet_say`, if any.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
   animating faster with faster movement, then idles when you stop.
 - **Right-click → Pet** → switch between installed pet packs.
-- **Right-click** → Open page / Quit.
+- **Right-click → Copy MCP config** → copies the host-ready `mcpServers`
+  entry for this installation, with the absolute path to `mcp/server.mjs`.
+- **Right-click → Quit** → close the pet.
 
 ## Project config
 
@@ -201,10 +203,6 @@ the MCP bridge:
     "threadId": "",
     "types": ["task_completed", "health_alert"]
   },
-  "launchUrl": "http://127.0.0.1:4312",
-  "openUrlOnPetClick": true,
-  "openUrlOnPetDoubleClick": false,
-  "openUrlOnBubbleClick": true,
   "mcp": {
     "serverName": "mcpet",
     "requestTimeoutMs": 5000
@@ -255,13 +253,8 @@ Host integration:
 - `agentEvents.agentId` / `.threadId` — target agent and optional thread.
 - `agentEvents.types` — host event types to forward (`task_completed`,
   `health_alert`, `bridge_message_received`).
-- `launchUrl` — URL opened by pet and bubble clicks. Supports `http:`,
-  `https:`, and custom protocol handlers such as `myapp://open`. `file:`,
-  `javascript:`, `data:`, `vbscript:`, and `about:` are rejected.
-- `openUrlOnPetClick`, `openUrlOnPetDoubleClick`, `openUrlOnBubbleClick` —
-  default click behavior. Per-user values in `config.json` still override
-  them.
-- `mcp.serverName` — name the stdio bridge registers with the host.
+- `mcp.serverName` — name the stdio bridge registers with the host; also the
+  key used in the copied `mcpServers` entry.
 - `mcp.requestTimeoutMs` — timeout for bridge calls to the control API
   (100-60000 ms).
 
@@ -292,6 +285,10 @@ Name / Transport / command fields):
 Use the absolute path to this repository's `mcp/server.mjs`. If your host has
 an MCP panel with an advanced JSON spec, paste only the inner
 `{"command": ..., "args": [...]}` object; the panel adds its own wrapper.
+
+Right-click the pet and choose **Copy MCP config** to put this snippet on the
+clipboard with the correct absolute path and the `mcp.serverName` key already
+filled in.
 
 The bridge reads the app's runtime file automatically:
 
@@ -344,19 +341,17 @@ posts one chat event (default type `mcpet.chat`, role `device`) to
   travel, `pet_stop`, a script step, or a notification — dismisses the chat
   box unless the input is focused (the user is typing). A closed box keeps
   the draft for the next open.
-- `openUrlOnPetClick: false` makes pet clicks wave without opening the box.
-  `openUrlOnPetDoubleClick: true` makes a double-click open `launchUrl`
-  instead.
 
 ## Forward user activity
 
 The pet can POST user input and presence transitions to any HTTP receiver,
 using the JSON body you configure. Two events are available:
 
-- `userInput` — new mouse or keyboard input was observed on the machine,
-  coalesced by `minIntervalMs` (default 30 s). The input that ends an away
-  period is reported as the presence return event instead of a separate
-  `userInput`.
+- `userInput` — the first mouse or keyboard input after the user was idle.
+  Activity while the user is already active is ignored, so ordinary typing
+  does not notify the host. `minIntervalMs` (default 30 s) still caps
+  accidental repeats. The input that ends an away period is reported as the
+  presence return event instead of a separate `userInput`.
 - `userPresence` — the user became present or away. Away is decided by
   `userStatus.awayTimeoutMs`, the same threshold the pet uses for its own
   reactions.
@@ -489,7 +484,7 @@ also cancel a running script.
 
 `script` is `null` when no script is running.
 
-## Click and bubble hooks
+## User config
 
 Settings live in `config.json` beside `runtime.json`:
 
@@ -527,10 +522,6 @@ Settings live in `config.json` beside `runtime.json`:
     "events": { "userInput": { "...": "see project config above" } }
   },
   "chat": { "enabled": true, "eventType": "mcpet.chat" },
-  "launchUrl": "http://127.0.0.1:4312",
-  "openUrlOnPetClick": true,
-  "openUrlOnPetDoubleClick": false,
-  "openUrlOnBubbleClick": true,
   "alwaysOnTop": true
 }
 ```
@@ -552,23 +543,9 @@ abbreviated.
   timeout, callback field mapping).
 - `agentEvents`: forward host events to an agent (agent id, thread id, event
   types).
-- `launchUrl`: URL opened by the double-click and bubble click actions. Any
-  absolute URL is accepted, including custom protocol handlers such as
-  `myapp://open`; `file:`, `javascript:`, `data:`, `vbscript:`, and `about:`
-  are rejected.
-- `openUrlOnPetClick`: clicking the pet waves and opens the chat box.
-  Set it to `false` to make a click wave only.
-- `openUrlOnPetDoubleClick`: double-clicking the pet opens `launchUrl`
-  instead of the chat box. Enabling it delays the second click by ~300 ms so
-  the two gestures can be told apart; the default `false` keeps the chat
-  immediate.
-- `openUrlOnBubbleClick`: clicking a speech bubble with no attached URL opens
-  `launchUrl`.
-- `pet_say` can attach one URL to a bubble. Clicking that bubble opens the URL
-  instead; it uses the same scheme filter as `launchUrl`.
-- The pet-click launch target is user-configured. The agent can attach a URL to
-  a bubble, but it cannot change `launchUrl`; attached URLs are validated
-  against the allowed-scheme filter before anything opens.
+- `pet_say` can attach one URL to a bubble. Clicking that bubble opens the
+  URL; `file:`, `javascript:`, `data:`, `vbscript:`, and `about:` URLs are
+  rejected before anything opens.
 
 ## Sprite format
 
@@ -844,7 +821,8 @@ with no Electron process and no OS automation:
   behavior keys, webhook template cloning, and serialized round-trips.
 - `webhook.test.ts` — template rendering (type-preserving placeholders)
   and the coalescing state machine: presence transitions, away suppression,
-  input detection, `minIntervalMs` throttling, disabled events, invalid URLs.
+  idle-to-active input gating, `minIntervalMs` throttling, disabled events,
+  invalid URLs.
 - `chat.test.ts` — the bridge-only chat transport: device event + reply
   headers, callback completion (including callbacks that beat the HTTP
   response), duplicate/late callbacks, unrouted/HTTP/timeout failures, busy

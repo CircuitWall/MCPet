@@ -222,26 +222,38 @@ describe("WebhookClient", () => {
     });
   });
 
-  it("posts user input when the idle clock decreases", () => {
+  it("posts input only when the user was idle", () => {
     const fetch = fetchMock();
     const { client } = setUp(fetch);
 
-    client.observe(observation({ idleForMs: 5_000, at: 1_000 }));
-    client.observe(observation({ idleForMs: 5_500, at: 1_500 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000, at: 1_000 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_500, at: 1_500 }));
     expect(fetch).not.toHaveBeenCalled();
 
-    client.observe(observation({ idleForMs: 0, at: 2_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0, at: 2_000 }));
     expect(postedBodies(fetch)).toEqual([
       {
         type: "input",
         data: {
           idle: 0,
           state: "active",
-          previous: "active",
+          previous: "idle",
           present: true,
         },
       },
     ]);
+  });
+
+  it("does not post while the user stays active", () => {
+    const fetch = fetchMock();
+    const { client } = setUp(fetch);
+
+    client.observe(observation({ idleForMs: 5_000, at: 1_000 }));
+    client.observe(observation({ idleForMs: 0, at: 1_500 }));
+    client.observe(observation({ idleForMs: 5_000, at: 2_000 }));
+    client.observe(observation({ idleForMs: 0, at: 2_500 }));
+
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("throttles user input by minIntervalMs", () => {
@@ -253,18 +265,18 @@ describe("WebhookClient", () => {
       settings({ userInput: { minIntervalMs: 30_000 } }),
     );
 
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
     expect(fetch).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date(1_010_000));
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
     expect(fetch).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date(1_040_000));
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -279,15 +291,18 @@ describe("WebhookClient", () => {
 
   it("respects the per-event enabled flags and the master switch", () => {
     const fetch = fetchMock();
-    setUp(fetch, settings({ userInput: { enabled: false } })).client.observe(
-      observation({ idleForMs: 5_000 }),
-    );
+    const disabled = setUp(
+      fetch,
+      settings({ userInput: { enabled: false } }),
+    ).client;
+    disabled.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    disabled.observe(observation({ state: "active", idleForMs: 0 }));
     expect(fetch).not.toHaveBeenCalled();
 
     const other = fetchMock();
     const { client } = setUp(other, settings({ enabled: false }));
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
     client.observe(observation({ away: true, state: "away", idleForMs: 300_000 }));
     expect(other).not.toHaveBeenCalled();
   });
@@ -296,10 +311,10 @@ describe("WebhookClient", () => {
     const fetch = fetchMock();
     const { client, log } = setUp(fetch, settings({ url: "" }));
 
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
-    client.observe(observation({ idleForMs: 5_000 }));
-    client.observe(observation({ idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
+    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active", idleForMs: 0 }));
 
     expect(fetch).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);

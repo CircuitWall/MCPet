@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   Menu,
   powerMonitor,
@@ -9,7 +10,14 @@ import {
 } from "electron";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadSettings, migrateLegacyUserData, runtimeFilePath, saveSettings } from "./config";
+import {
+  loadProjectMcpSettings,
+  loadSettings,
+  migrateLegacyUserData,
+  runtimeFilePath,
+  saveSettings,
+} from "./config";
+import { mcpServersConfigText } from "./mcp-config";
 import { startControlApi, type ControlApi } from "./control-api";
 import { PetChat } from "./chat";
 import { AgentEventPipe } from "./agent-events";
@@ -1367,8 +1375,25 @@ async function openValidatedUrl(value: string): Promise<boolean> {
   }
 }
 
-function openLaunchUrl(): Promise<boolean> {
-  return openValidatedUrl(settings.launchUrl);
+/**
+ * Copy the host-side MCP entry for this installation. The bridge is a stdio
+ * server at <app>/mcp/server.mjs and finds the running pet through
+ * runtime.json, so the snippet only needs the absolute script path.
+ */
+function copyMcpConfig(): void {
+  const { serverName } = loadProjectMcpSettings();
+  const text = mcpServersConfigText(
+    serverName,
+    join(app.getAppPath(), "mcp", "server.mjs"),
+  );
+  clipboard.writeText(text);
+  notificationCenter.notify({
+    title: "MCP config copied",
+    body: "Paste the mcpServers entry into your host.",
+    severity: "success",
+    source: "system",
+    ttl_ms: 4_000,
+  });
 }
 
 function cancelSmoothMove(notify: boolean): void {
@@ -1537,8 +1562,6 @@ function registerIpc(): void {
     mainWindow.focus();
   });
 
-  ipcMain.handle("pet:open-launch-url", () => openLaunchUrl());
-
   ipcMain.handle("pet:open-url", (_event, value: unknown) =>
     typeof value === "string" ? openValidatedUrl(value) : false,
   );
@@ -1605,10 +1628,8 @@ function registerIpc(): void {
       { label: "Pet", submenu: petItems },
       { type: "separator" },
       {
-        label: "Open page",
-        click: () => {
-          void openLaunchUrl();
-        },
+        label: "Copy MCP config",
+        click: () => copyMcpConfig(),
       },
       { type: "separator" },
       { label: "Quit MCPet", click: () => app.quit() },

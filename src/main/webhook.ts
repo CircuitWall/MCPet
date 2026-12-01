@@ -62,9 +62,10 @@ export function renderTemplate(
  * Posts user input and presence transitions to a configured webhook.
  *
  * The body is whatever `template` renders to, so the wire schema belongs to
- * the configuration file. Posts are coalesced by each event's
- * `minIntervalMs`; receiving bridges warn that senders must coalesce
- * because every routed event can start an agent run.
+ * the configuration file. Input events are posted only for the first input
+ * after the user was idle, never for ordinary activity. Posts are coalesced
+ * by each event's `minIntervalMs`; receiving bridges warn that senders must
+ * coalesce because every routed event can start an agent run.
  */
 export class WebhookClient {
   private prevIdleMs: number | null = null;
@@ -121,10 +122,13 @@ export class WebhookClient {
     if (observation.away) return;
 
     // System idle time only decreases when new mouse or keyboard input
-    // arrived, so a decrease is an input event.
+    // arrived, so a decrease is an input event. Report only the input that
+    // ends an inactive period: further activity while the user is already
+    // active would notify the host on every keystroke.
     if (
       previousIdleMs === null ||
-      observation.idleForMs >= previousIdleMs
+      observation.idleForMs >= previousIdleMs ||
+      previousState !== "idle"
     ) {
       return;
     }

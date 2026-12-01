@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_AGENT_EVENT_TYPES,
   DEFAULT_CHAT,
+  DEFAULT_MCP_SERVER_NAME,
   DEFAULT_SERVER,
   DEFAULT_SETTINGS,
   DEFAULT_WEBHOOK,
@@ -12,6 +13,7 @@ import {
   defaultSettings,
   migrateLegacyConfig,
   normalizeSettings,
+  projectMcpSettings,
   serializedSettings,
   type ProjectConfig,
   type StoredSettings,
@@ -42,7 +44,6 @@ describe("defaultSettings", () => {
         defaultPet: "pikachu",
         scale: 99,
         server: { url: "http://127.0.0.1:9999" },
-        openUrlOnPetClick: false,
         webhook: {
           enabled: true,
           url: "http://127.0.0.1:4312/hook",
@@ -67,7 +68,6 @@ describe("defaultSettings", () => {
     expect(settings.activePetId).toBe("pikachu");
     expect(settings.scale).toBe(3);
     expect(settings.server.url).toBe("http://127.0.0.1:9999");
-    expect(settings.openUrlOnPetClick).toBe(false);
     expect(settings.webhook.enabled).toBe(true);
     expect(settings.webhook.requestTimeoutMs).toBe(500);
     expect(settings.webhook.replyHeaders.url).toBe("X-Custom-Url");
@@ -155,14 +155,12 @@ describe("defaultSettings", () => {
     const settings = defaultSettings(
       project({
         jarelaUrl: "http://127.0.0.1:8080",
-        openJarelaOnPetClick: false,
         systemEventsEnabled: true,
         systemEventAgentId: "legacy-agent",
         systemEventTypes: ["task_completed"],
       }),
     );
     expect(settings.server.url).toBe("http://127.0.0.1:8080");
-    expect(settings.openUrlOnPetClick).toBe(false);
     expect(settings.agentEvents.enabled).toBe(true);
     expect(settings.agentEvents.agentId).toBe("legacy-agent");
     expect(settings.agentEvents.types).toEqual(["task_completed"]);
@@ -177,7 +175,6 @@ describe("normalizeSettings", () => {
         scale: "2",
         alwaysOnTop: false,
         server: { url: "http://127.0.0.1:5555", threadsPath: "threads" },
-        openUrlOnPetClick: false,
         userStatus: { awayTimeoutMs: 90_000 },
         webhook: {
           enabled: true,
@@ -194,7 +191,6 @@ describe("normalizeSettings", () => {
     expect(normalized.alwaysOnTop).toBe(false);
     expect(normalized.server.url).toBe("http://127.0.0.1:5555");
     expect(normalized.server.threadsPath).toBe("/threads");
-    expect(normalized.openUrlOnPetClick).toBe(false);
     expect(normalized.awayTimeoutMs).toBe(90_000);
     expect(normalized.webhook.enabled).toBe(true);
     expect(normalized.webhook.events.userInput.enabled).toBe(false);
@@ -209,7 +205,6 @@ describe("normalizeSettings", () => {
     const normalized = normalizeSettings(
       stored({
         jarelaUrl: "http://127.0.0.1:7777",
-        openJarelaOnPetClick: false,
         jarelaWebhook: {
           enabled: true,
           url: "http://127.0.0.1:4312/hook",
@@ -220,7 +215,6 @@ describe("normalizeSettings", () => {
       project(),
     );
     expect(normalized.server.url).toBe("http://127.0.0.1:7777");
-    expect(normalized.openUrlOnPetClick).toBe(false);
     expect(normalized.webhook.enabled).toBe(true);
     expect(normalized.agentEvents.enabled).toBe(true);
     expect(normalized.agentEvents.agentId).toBe("legacy");
@@ -305,6 +299,8 @@ describe("migrateLegacyConfig", () => {
       activePetId: "claude",
       jarelaUrl: "http://127.0.0.1:4312",
       openJarelaOnPetClick: false,
+      launchUrl: "http://127.0.0.1:4312",
+      openUrlOnPetClick: false,
       jarelaWebhook: {
         enabled: true,
         url: "http://127.0.0.1:4312/api/v1/bridges/x/webhook",
@@ -316,7 +312,6 @@ describe("migrateLegacyConfig", () => {
       systemEventAgentId: "a1",
     });
     expect(migrated.server).toMatchObject({ url: "http://127.0.0.1:4312" });
-    expect(migrated.openUrlOnPetClick).toBe(false);
     expect(migrated.agentEvents).toMatchObject({
       enabled: true,
       agentId: "a1",
@@ -333,12 +328,31 @@ describe("migrateLegacyConfig", () => {
     expect(migrated).not.toHaveProperty("jarelaUrl");
     expect(migrated).not.toHaveProperty("jarelaWebhook");
     expect(migrated).not.toHaveProperty("systemEventsEnabled");
+    expect(migrated).not.toHaveProperty("launchUrl");
+    expect(migrated).not.toHaveProperty("openUrlOnPetClick");
+    expect(migrated).not.toHaveProperty("openJarelaOnPetClick");
   });
 
   it("leaves unrelated strings untouched", () => {
     const migrated = migrateLegacyConfig({
-      launchUrl: "https://example.com/jarela_pet.notes",
+      notes: "https://example.com/jarela_pet.notes",
     });
-    expect(migrated.launchUrl).toBe("https://example.com/jarela_pet.notes");
+    expect(migrated.notes).toBe("https://example.com/jarela_pet.notes");
+  });
+});
+
+describe("projectMcpSettings", () => {
+  it("uses the project server name", () => {
+    expect(projectMcpSettings(project({ mcp: { serverName: "  desk-pet  " } })))
+      .toEqual({ serverName: "desk-pet" });
+  });
+
+  it("falls back to the default server name", () => {
+    expect(projectMcpSettings(project()).serverName).toBe(
+      DEFAULT_MCP_SERVER_NAME,
+    );
+    expect(
+      projectMcpSettings(project({ mcp: { serverName: "   " } })).serverName,
+    ).toBe(DEFAULT_MCP_SERVER_NAME);
   });
 });

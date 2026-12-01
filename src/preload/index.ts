@@ -25,7 +25,6 @@ const api: McpetApi = {
     ipcRenderer.on("pet:settings-changed", listener);
     return () => ipcRenderer.removeListener("pet:settings-changed", listener);
   },
-  openLaunchUrl: () => ipcRenderer.invoke("pet:open-launch-url") as Promise<boolean>,
   openUrl: (url) => ipcRenderer.invoke("pet:open-url", url) as Promise<boolean>,
   setHitRegions: (regions) => ipcRenderer.send("pet:set-hit-regions", regions),
   moveBy: (dx, dy) =>

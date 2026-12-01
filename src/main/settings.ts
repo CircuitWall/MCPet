@@ -2,6 +2,7 @@ import {
   AGENT_EVENT_TYPES,
   DEFAULT_AGENT_EVENTS,
   DEFAULT_CHAT,
+  DEFAULT_MCP_SERVER_NAME,
   DEFAULT_SERVER,
   DEFAULT_SETTINGS,
   DEFAULT_WEBHOOK,
@@ -28,7 +29,6 @@ import {
   MIN_WEBHOOK_INTERVAL_MS,
   MIN_WEBHOOK_TIMEOUT_MS,
   isHttpUrl,
-  isLaunchableUrl,
   type AgentEventType,
   type AgentEventsSettings,
   type ChatSettings,
@@ -82,20 +82,14 @@ export interface ProjectConfig extends BehaviorSource {
   scale?: unknown;
   alwaysOnTop?: unknown;
   server?: unknown;
-  launchUrl?: unknown;
-  openUrlOnPetClick?: unknown;
-  openUrlOnPetDoubleClick?: unknown;
-  openUrlOnBubbleClick?: unknown;
   webhook?: unknown;
   chat?: unknown;
   agentEvents?: unknown;
+  mcp?: unknown;
 
   // Legacy keys accepted from pre-rename configs.
   jarelaUrl?: unknown;
   jarelaWebhook?: unknown;
-  openJarelaOnPetClick?: unknown;
-  openJarelaOnPetDoubleClick?: unknown;
-  openJarelaOnBubbleClick?: unknown;
   systemEventsEnabled?: unknown;
   systemEventAgentId?: unknown;
   systemEventThreadId?: unknown;
@@ -505,11 +499,29 @@ function pickIdleActivities(
   return activities;
 }
 
+export interface McpProjectSettings {
+  serverName: string;
+}
+
+/**
+ * Settings the stdio bridge registers with the host. Only the project config
+ * defines them: the bridge is a separate process and reads this file directly.
+ */
+export function projectMcpSettings(
+  project: ProjectConfig,
+): McpProjectSettings {
+  const mcp = asRecord(project.mcp);
+  return {
+    serverName:
+      typeof mcp.serverName === "string" && mcp.serverName.trim()
+        ? mcp.serverName.trim()
+        : DEFAULT_MCP_SERVER_NAME,
+  };
+}
+
 /** Defaults for a fresh install, derived from the project config file. */
 export function defaultSettings(project: ProjectConfig): PetSettings {
   const behavior = behaviorValues(project);
-  const projectLaunchUrl =
-    typeof project.launchUrl === "string" ? project.launchUrl.trim() : "";
   return {
     ...DEFAULT_SETTINGS,
     activePetId:
@@ -518,22 +530,6 @@ export function defaultSettings(project: ProjectConfig): PetSettings {
         : DEFAULT_SETTINGS.activePetId,
     scale: pickScale(project.scale, DEFAULT_SETTINGS.scale),
     server: pickServer(project.server, project.jarelaUrl, DEFAULT_SERVER),
-    launchUrl:
-      projectLaunchUrl && isLaunchableUrl(projectLaunchUrl)
-        ? projectLaunchUrl
-        : DEFAULT_SETTINGS.launchUrl,
-    openUrlOnPetClick: pickBoolean(
-      project.openUrlOnPetClick ?? project.openJarelaOnPetClick,
-      DEFAULT_SETTINGS.openUrlOnPetClick,
-    ),
-    openUrlOnPetDoubleClick: pickBoolean(
-      project.openUrlOnPetDoubleClick ?? project.openJarelaOnPetDoubleClick,
-      DEFAULT_SETTINGS.openUrlOnPetDoubleClick,
-    ),
-    openUrlOnBubbleClick: pickBoolean(
-      project.openUrlOnBubbleClick ?? project.openJarelaOnBubbleClick,
-      DEFAULT_SETTINGS.openUrlOnBubbleClick,
-    ),
     alwaysOnTop: pickBoolean(project.alwaysOnTop, DEFAULT_SETTINGS.alwaysOnTop),
     awayTimeoutMs: pickAwayTimeout(
       behavior.awayTimeoutMs,
@@ -615,24 +611,6 @@ export function normalizeSettings(
         : defaults.activePetId,
     scale: pickScale(merged.scale, defaults.scale),
     server: pickServer(value.server, legacy.jarelaUrl, defaults.server),
-    launchUrl:
-      typeof merged.launchUrl === "string" &&
-      merged.launchUrl.trim() &&
-      isLaunchableUrl(merged.launchUrl.trim())
-        ? merged.launchUrl.trim()
-        : defaults.launchUrl,
-    openUrlOnPetClick: pickBoolean(
-      value.openUrlOnPetClick ?? legacy.openJarelaOnPetClick,
-      defaults.openUrlOnPetClick,
-    ),
-    openUrlOnPetDoubleClick: pickBoolean(
-      value.openUrlOnPetDoubleClick ?? legacy.openJarelaOnPetDoubleClick,
-      defaults.openUrlOnPetDoubleClick,
-    ),
-    openUrlOnBubbleClick: pickBoolean(
-      value.openUrlOnBubbleClick ?? legacy.openJarelaOnBubbleClick,
-      defaults.openUrlOnBubbleClick,
-    ),
     alwaysOnTop: pickBoolean(merged.alwaysOnTop, defaults.alwaysOnTop),
     awayTimeoutMs: pickAwayTimeout(
       behavior.awayTimeoutMs,
@@ -700,10 +678,6 @@ export function serializedSettings(settings: PetSettings): Record<string, unknow
     activePetId: settings.activePetId,
     scale: settings.scale,
     server: { ...settings.server },
-    launchUrl: settings.launchUrl,
-    openUrlOnPetClick: settings.openUrlOnPetClick,
-    openUrlOnPetDoubleClick: settings.openUrlOnPetDoubleClick,
-    openUrlOnBubbleClick: settings.openUrlOnBubbleClick,
     alwaysOnTop: settings.alwaysOnTop,
     userStatus: {
       awayTimeoutMs: settings.awayTimeoutMs,
@@ -748,21 +722,6 @@ function mapLegacyKeys(config: Record<string, unknown>): Record<string, unknown>
       },
     };
   }
-  if (next.openUrlOnPetClick === undefined && next.openJarelaOnPetClick !== undefined) {
-    next.openUrlOnPetClick = next.openJarelaOnPetClick;
-  }
-  if (
-    next.openUrlOnPetDoubleClick === undefined &&
-    next.openJarelaOnPetDoubleClick !== undefined
-  ) {
-    next.openUrlOnPetDoubleClick = next.openJarelaOnPetDoubleClick;
-  }
-  if (
-    next.openUrlOnBubbleClick === undefined &&
-    next.openJarelaOnBubbleClick !== undefined
-  ) {
-    next.openUrlOnBubbleClick = next.openJarelaOnBubbleClick;
-  }
   if (next.chat === undefined && next.jarelaWebhook !== undefined) {
     // The legacy bridge echoes a remote_jid field in its callbacks.
     next.chat = {
@@ -780,13 +739,18 @@ function mapLegacyKeys(config: Record<string, unknown>): Record<string, unknown>
   for (const key of [
     "jarelaUrl",
     "jarelaWebhook",
-    "openJarelaOnPetClick",
-    "openJarelaOnPetDoubleClick",
-    "openJarelaOnBubbleClick",
     "systemEventsEnabled",
     "systemEventAgentId",
     "systemEventThreadId",
     "systemEventTypes",
+    // The URL-opening click hooks were removed; drop stale values.
+    "launchUrl",
+    "openUrlOnPetClick",
+    "openUrlOnPetDoubleClick",
+    "openUrlOnBubbleClick",
+    "openJarelaOnPetClick",
+    "openJarelaOnPetDoubleClick",
+    "openJarelaOnBubbleClick",
   ]) {
     delete next[key];
   }
