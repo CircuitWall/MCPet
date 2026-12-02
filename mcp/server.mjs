@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import os from "node:os";
+import { runtimePath, userDataDir } from "./paths.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -133,19 +133,9 @@ function readMcpConfig() {
 
 const MCP_CONFIG = readMcpConfig();
 
-function userDataDir() {
-  if (process.platform === "win32") {
-    return join(process.env.APPDATA ?? join(os.homedir(), "AppData", "Roaming"), "mcpet");
-  }
-  if (process.platform === "darwin") {
-    return join(os.homedir(), "Library", "Application Support", "mcpet");
-  }
-  return join(process.env.XDG_CONFIG_HOME ?? join(os.homedir(), ".config"), "mcpet");
-}
-
 function readRuntime() {
   try {
-    return JSON.parse(readFileSync(join(userDataDir(), "runtime.json"), "utf8"));
+    return JSON.parse(readFileSync(runtimePath(), "utf8"));
   } catch {
     if (process.env.MCPET_DEBUG === "1") {
       console.error("[mcpet-mcp] runtime not readable from", userDataDir());

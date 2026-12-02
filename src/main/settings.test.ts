@@ -12,7 +12,6 @@ import {
 } from "../shared/types";
 import {
   defaultSettings,
-  migrateLegacyConfig,
   normalizeSettings,
   projectMcpSettings,
   serializedSettings,
@@ -174,21 +173,6 @@ describe("defaultSettings", () => {
       ).approachCooldownMs,
     ).toBe(MAX_APPROACH_COOLDOWN_MS);
   });
-
-  it("accepts legacy project keys", () => {
-    const settings = defaultSettings(
-      project({
-        jarelaUrl: "http://127.0.0.1:8080",
-        systemEventsEnabled: true,
-        systemEventAgentId: "legacy-agent",
-        systemEventTypes: ["task_completed"],
-      }),
-    );
-    expect(settings.server.url).toBe("http://127.0.0.1:8080");
-    expect(settings.agentEvents.enabled).toBe(true);
-    expect(settings.agentEvents.agentId).toBe("legacy-agent");
-    expect(settings.agentEvents.types).toEqual(["task_completed"]);
-  });
 });
 
 describe("normalizeSettings", () => {
@@ -223,25 +207,6 @@ describe("normalizeSettings", () => {
     expect(normalized.chat.deviceName).toBe("Desk");
     expect(normalized.agentEvents.enabled).toBe(true);
     expect(normalized.agentEvents.agentId).toBe("a1");
-  });
-
-  it("accepts legacy stored keys", () => {
-    const normalized = normalizeSettings(
-      stored({
-        jarelaUrl: "http://127.0.0.1:7777",
-        jarelaWebhook: {
-          enabled: true,
-          url: "http://127.0.0.1:4312/hook",
-        },
-        systemEventsEnabled: true,
-        systemEventAgentId: "legacy",
-      }),
-      project(),
-    );
-    expect(normalized.server.url).toBe("http://127.0.0.1:7777");
-    expect(normalized.webhook.enabled).toBe(true);
-    expect(normalized.agentEvents.enabled).toBe(true);
-    expect(normalized.agentEvents.agentId).toBe("legacy");
   });
 
   it("ignores malformed values without throwing", () => {
@@ -320,54 +285,6 @@ describe("normalizeSettings", () => {
     expect(serialized.petActions.approach.cooldownMs).toBe(
       DEFAULT_SETTINGS.approachCooldownMs,
     );
-  });
-});
-
-describe("migrateLegacyConfig", () => {
-  it("maps pre-rename keys and event types", () => {
-    const migrated = migrateLegacyConfig({
-      activePetId: "claude",
-      jarelaUrl: "http://127.0.0.1:4312",
-      openJarelaOnPetClick: false,
-      launchUrl: "http://127.0.0.1:4312",
-      openUrlOnPetClick: false,
-      jarelaWebhook: {
-        enabled: true,
-        url: "http://127.0.0.1:4312/api/v1/bridges/x/webhook",
-        events: {
-          userInput: { enabled: true, template: { type: "jarela_pet.user_input" } },
-        },
-      },
-      systemEventsEnabled: true,
-      systemEventAgentId: "a1",
-    });
-    expect(migrated.server).toMatchObject({ url: "http://127.0.0.1:4312" });
-    expect(migrated.agentEvents).toMatchObject({
-      enabled: true,
-      agentId: "a1",
-    });
-    const webhook = migrated.webhook as {
-      replyHeaders: { url: string };
-      events: { userInput: { template: { type: string } } };
-    };
-    expect(webhook.replyHeaders.url).toBe("X-Jarela-Reply-Url");
-    expect(webhook.events.userInput.template.type).toBe("mcpet.user_input");
-    expect(
-      (migrated.chat as { callback: { remoteField: string } }).callback.remoteField,
-    ).toBe("remote_jid");
-    expect(migrated).not.toHaveProperty("jarelaUrl");
-    expect(migrated).not.toHaveProperty("jarelaWebhook");
-    expect(migrated).not.toHaveProperty("systemEventsEnabled");
-    expect(migrated).not.toHaveProperty("launchUrl");
-    expect(migrated).not.toHaveProperty("openUrlOnPetClick");
-    expect(migrated).not.toHaveProperty("openJarelaOnPetClick");
-  });
-
-  it("leaves unrelated strings untouched", () => {
-    const migrated = migrateLegacyConfig({
-      notes: "https://example.com/jarela_pet.notes",
-    });
-    expect(migrated.notes).toBe("https://example.com/jarela_pet.notes");
   });
 });
 

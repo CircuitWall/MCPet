@@ -64,7 +64,7 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
   env: {
     ...process.env,
-    APPDATA: appData,
+    MCPET_RUNTIME: join(runtimeDir, "runtime.json"),
     MCPET_URL: "",
     MCPET_TOKEN: "",
   },

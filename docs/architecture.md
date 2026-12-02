@@ -33,8 +33,8 @@ renderer (src/renderer/src)
         ▼                             │
 main (src/main)
   index.ts       app lifecycle, presence poll, IPC, window
-  settings.ts    PURE: project/user config parsing + normalization + migration
-  config.ts      IO: read/write config.json, project defaults, legacy data dir
+  settings.ts    PURE: project/user config parsing + normalization
+  config.ts      IO: read/write config.json, project defaults
   chat.ts        chat transport state machine (webhook event + callback)
   webhook.ts     telemetry state machine (template render + coalescing)
   control-api.ts loopback control API, incl. POST /api/chat/callback
