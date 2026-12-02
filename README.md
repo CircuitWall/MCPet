@@ -347,11 +347,13 @@ posts one chat event (default type `mcpet.chat`, role `device`) to
 The pet can POST user input and presence transitions to any HTTP receiver,
 using the JSON body you configure. Two events are available:
 
-- `userInput` — the first mouse or keyboard input after the user was idle.
-  Activity while the user is already active is ignored, so ordinary typing
-  does not notify the host. `minIntervalMs` (default 30 s) still caps
-  accidental repeats. The input that ends an away period is reported as the
-  presence return event instead of a separate `userInput`.
+- `userInput` — the first mouse or keyboard input after the user returns
+  from away (no input for `userStatus.awayTimeoutMs`). The event reports the
+  idle span that just ended in `idleForMs`. Ordinary activity, and quiet
+  stretches shorter than the away timeout, never notify the host.
+  `minIntervalMs` (default 30 s) still caps accidental repeats. The return
+  also posts the `userPresence` event, so a receiver that routes both sees
+  two deliveries for one return.
 - `userPresence` — the user became present or away. Away is decided by
   `userStatus.awayTimeoutMs`, the same threshold the pet uses for its own
   reactions.
@@ -394,7 +396,7 @@ are left as-is. Bodies over 64 KiB are skipped.
 | `{{present}}` | `true` while the user is present |
 | `{{away}}` | `true` while the user is away |
 | `{{previousState}}` | state before the transition, or `null` |
-| `{{idleForMs}}` | milliseconds since the last system-wide input |
+| `{{idleForMs}}` | milliseconds since the last system-wide input; on `userInput` it is the idle span that just ended |
 | `{{awayForMs}}` | away duration; on a return it is the completed span; `null` when present |
 
 Nothing is posted while `webhook.enabled` is false or the URL is not `http(s)`.

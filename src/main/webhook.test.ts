@@ -174,6 +174,15 @@ describe("WebhookClient", () => {
           awayForMs: 100_000,
         },
       },
+      {
+        type: "input",
+        data: {
+          idle: 400_000,
+          state: "active",
+          previous: "away",
+          present: true,
+        },
+      },
     ]);
     expect(fetch).toHaveBeenCalledWith(
       URL,
@@ -202,16 +211,26 @@ describe("WebhookClient", () => {
     );
     expect(fetch).toHaveBeenCalledTimes(1);
 
-    // The return happens inside the presence throttle window.
+    // The return happens inside the presence throttle window. The input
+    // event is independent of that throttle and posts immediately.
     vi.setSystemTime(new Date(1_000_400));
     client.observe(observation({ state: "active", at: 3_000 }));
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(postedBodies(fetch)[1]).toEqual({
+      type: "input",
+      data: {
+        idle: 300_000,
+        state: "active",
+        previous: "away",
+        present: true,
+      },
+    });
 
     // The next sample inside the window flushes the deferred transition.
     vi.setSystemTime(new Date(1_001_000));
     client.observe(observation({ state: "active", at: 4_000 }));
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(postedBodies(fetch)[1]).toEqual({
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(postedBodies(fetch)[2]).toEqual({
       type: "presence",
       data: {
         state: "active",
@@ -222,26 +241,17 @@ describe("WebhookClient", () => {
     });
   });
 
-  it("posts input only when the user was idle", () => {
+  it("does not post input for a quiet stretch below the away timeout", () => {
     const fetch = fetchMock();
     const { client } = setUp(fetch);
 
     client.observe(observation({ state: "idle", idleForMs: 65_000, at: 1_000 }));
     client.observe(observation({ state: "idle", idleForMs: 65_500, at: 1_500 }));
-    expect(fetch).not.toHaveBeenCalled();
-
     client.observe(observation({ state: "active", idleForMs: 0, at: 2_000 }));
-    expect(postedBodies(fetch)).toEqual([
-      {
-        type: "input",
-        data: {
-          idle: 0,
-          state: "active",
-          previous: "idle",
-          present: true,
-        },
-      },
-    ]);
+    client.observe(observation({ idleForMs: 5_000, at: 2_500 }));
+    client.observe(observation({ idleForMs: 0, at: 3_000 }));
+
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("does not post while the user stays active", () => {
@@ -264,20 +274,31 @@ describe("WebhookClient", () => {
       fetch,
       settings({ userInput: { minIntervalMs: 30_000 } }),
     );
+    const inputs = () =>
+      postedBodies(fetch).filter(
+        (body) => (body as { type?: string }).type === "input",
+      );
 
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active" }));
+    client.observe(
+      observation({ state: "away", away: true, idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(inputs()).toHaveLength(1);
 
     vi.setSystemTime(new Date(1_010_000));
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(
+      observation({ state: "away", away: true, idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(inputs()).toHaveLength(1);
 
     vi.setSystemTime(new Date(1_040_000));
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(
+      observation({ state: "away", away: true, idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(inputs()).toHaveLength(2);
   });
 
   it("does not post input while the user is away", () => {
@@ -295,15 +316,23 @@ describe("WebhookClient", () => {
       fetch,
       settings({ userInput: { enabled: false } }),
     ).client;
-    disabled.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    disabled.observe(observation({ state: "active" }));
+    disabled.observe(
+      observation({ state: "away", away: true, idleForMs: 300_000 }),
+    );
     disabled.observe(observation({ state: "active", idleForMs: 0 }));
-    expect(fetch).not.toHaveBeenCalled();
+    const bodies = postedBodies(fetch);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.every((body) => (body as { type?: string }).type === "presence"))
+      .toBe(true);
 
     const other = fetchMock();
     const { client } = setUp(other, settings({ enabled: false }));
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active" }));
+    client.observe(
+      observation({ state: "away", away: true, idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
-    client.observe(observation({ away: true, state: "away", idleForMs: 300_000 }));
     expect(other).not.toHaveBeenCalled();
   });
 
@@ -311,9 +340,14 @@ describe("WebhookClient", () => {
     const fetch = fetchMock();
     const { client, log } = setUp(fetch, settings({ url: "" }));
 
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(observation({ state: "active" }));
+    client.observe(
+      observation({ away: true, state: "away", idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
-    client.observe(observation({ state: "idle", idleForMs: 65_000 }));
+    client.observe(
+      observation({ away: true, state: "away", idleForMs: 300_000 }),
+    );
     client.observe(observation({ state: "active", idleForMs: 0 }));
 
     expect(fetch).not.toHaveBeenCalled();

@@ -62,10 +62,11 @@ export function renderTemplate(
  * Posts user input and presence transitions to a configured webhook.
  *
  * The body is whatever `template` renders to, so the wire schema belongs to
- * the configuration file. Input events are posted only for the first input
- * after the user was idle, never for ordinary activity. Posts are coalesced
- * by each event's `minIntervalMs`; receiving bridges warn that senders must
- * coalesce because every routed event can start an agent run.
+ * the configuration file. Input events are posted only when the user returns
+ * from an away period, never for ordinary activity or a shorter quiet
+ * stretch. Posts are coalesced by each event's `minIntervalMs`; receiving
+ * bridges warn that senders must coalesce because every routed event can
+ * start an agent run.
  */
 export class WebhookClient {
   private prevIdleMs: number | null = null;
@@ -115,27 +116,26 @@ export class WebhookClient {
       // flush it instead of leaving the host on a stale presence state.
       this.queuedPresence =
         this.post("userPresence", context) === "throttled" ? context : null;
-      // The input that woke the pet is part of the return transition.
+
+      // A return from away is the only user input worth reporting: the user
+      // was quiet for the full away timeout. Report the idle span that just
+      // ended instead of the near-zero the post-input sample carries.
+      // Ordinary activity, and quiet stretches below the away timeout, stay
+      // silent.
+      if (previousAway && !observation.away) {
+        this.post(
+          "userInput",
+          this.context(
+            "userInput",
+            observation,
+            previousState,
+            previousAwayForMs,
+            previousIdleMs ?? observation.idleForMs,
+          ),
+        );
+      }
       return;
     }
-
-    if (observation.away) return;
-
-    // System idle time only decreases when new mouse or keyboard input
-    // arrived, so a decrease is an input event. Report only the input that
-    // ends an inactive period: further activity while the user is already
-    // active would notify the host on every keystroke.
-    if (
-      previousIdleMs === null ||
-      observation.idleForMs >= previousIdleMs ||
-      previousState !== "idle"
-    ) {
-      return;
-    }
-    this.post(
-      "userInput",
-      this.context("userInput", observation, previousState, null),
-    );
   }
 
   private flushQueuedPresence(): void {
@@ -152,6 +152,7 @@ export class WebhookClient {
     observation: PresenceObservation,
     previousState: UserState | null,
     awayForMs: number | null,
+    idleForMs: number = observation.idleForMs,
   ): Record<string, unknown> {
     return {
       event,
@@ -162,7 +163,7 @@ export class WebhookClient {
       present: !observation.away,
       away: observation.away,
       previousState,
-      idleForMs: observation.idleForMs,
+      idleForMs,
       awayForMs,
     };
   }

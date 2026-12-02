@@ -533,20 +533,9 @@ async function main() {
     assert.equal(returned.bubble, "integration welcome");
     console.log("PASS away detection + welcome back");
 
-    // The input that ends an away period is folded into the presence event,
-    // so wait until the pet reports the user as idle, then inject a distinct
-    // input. Input events are only posted for the first input after an idle
-    // period.
-    await waitFor(
-      "idle state before webhook input",
-      async () => {
-        const value = await status();
-        return value.userStatus.state === "idle" ? value : null;
-      },
-      6_000,
-      100,
-    );
-    nudgeMouse();
+    // The input that ends an away period is reported as the presence return
+    // plus a user input event, and that input event carries the idle span
+    // that just ended. Both deliveries were posted by the return above.
 
     // 2f. The webhook integration posts presence transitions and user input.
     const webhookDeadline = Date.now() + 5_000;
@@ -587,6 +576,10 @@ async function main() {
       typeof inputEvent.body.data.idle_for_ms,
       "number",
       "a whole-string placeholder should keep its JSON number type",
+    );
+    assert.ok(
+      inputEvent.body.data.idle_for_ms >= 4_000,
+      "user input should report the idle span that just ended",
     );
     assert.equal(typeof returnEvent.body.data.present, "boolean");
     assert.ok(inputEvent.body.id, "webhook delivery id is missing");

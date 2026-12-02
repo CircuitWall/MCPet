@@ -80,9 +80,9 @@ The 50 ms presence poll feeds `WebhookClient.observe` with state, away, idle,
 and away durations. Transitions are rendered through the configured template
 and posted with `minIntervalMs` coalescing. Presence transitions throttled by
 that window are deferred and flushed, never dropped. The first sample only
-seeds the baseline; away suppresses input events, and input events fire only
-when the user moves from idle back to active — ordinary activity while already
-active is ignored. The return reports the completed away span.
+seeds the baseline; ordinary activity is ignored, and input events fire only
+when the user returns from away. A return posts both the presence transition
+and a user input event that reports the idle span that just ended.
 
 ## Testing strategy
 
