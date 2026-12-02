@@ -275,6 +275,9 @@ export const DEFAULT_APPROACH_RADIUS_PX = 240;
 export const MIN_APPROACH_DISTANCE_PX = 10;
 export const MAX_APPROACH_DISTANCE_PX = 2_000;
 export const DEFAULT_APPROACH_DISTANCE_PX = 60;
+export const MIN_APPROACH_COOLDOWN_MS = 0;
+export const MAX_APPROACH_COOLDOWN_MS = 3_600_000;
+export const DEFAULT_APPROACH_COOLDOWN_MS = 60_000;
 
 export const MAX_IDLE_ACTIVITIES = 16;
 export const MIN_IDLE_ACTIVITY_DELAY_MS = 1_000;
@@ -449,6 +452,8 @@ export interface PetSettings {
   approachRadiusPx: number;
   /** Maximum distance the pet creeps toward the cursor before running home. */
   approachDistancePx: number;
+  /** Minimum time between two approach starts; 0 disables the guard. */
+  approachCooldownMs: number;
   /** Autonomous one-shot activities played while the pet is idle. */
   idleActivities: IdleActivityConfig[];
   /** Automatic bedtime window, with wake-on-interaction and re-sleep delay. */
@@ -716,6 +721,7 @@ export const DEFAULT_SETTINGS: PetSettings = {
   hoverMessage: "boing!",
   approachRadiusPx: DEFAULT_APPROACH_RADIUS_PX,
   approachDistancePx: DEFAULT_APPROACH_DISTANCE_PX,
+  approachCooldownMs: DEFAULT_APPROACH_COOLDOWN_MS,
   idleActivities: [
     {
       action: "dance",

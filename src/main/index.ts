@@ -4,9 +4,11 @@ import {
   clipboard,
   ipcMain,
   Menu,
+  nativeImage,
   powerMonitor,
   shell,
   screen,
+  Tray,
 } from "electron";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +28,7 @@ import { NotificationCenter } from "./notifications";
 import { getActivePet, listPets } from "./pets";
 import { RendererBridge } from "./renderer-bridge";
 import { ScriptRunner } from "./scripts";
+import { TRAY_ICON_DATA_URL } from "./tray-icon";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_AGENT_EVENT_TYPES,
@@ -82,6 +85,8 @@ interface ScheduledIdleActivity {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let trayIconDataUrl: string | null = null;
 let settings: PetSettings = { ...DEFAULT_SETTINGS };
 let controlApi: ControlApi | null = null;
 let moveTimer: ReturnType<typeof setInterval> | null = null;
@@ -112,6 +117,7 @@ let approachScared = false;
 let approachStillSince = 0;
 let approachSeenCursorX = 0;
 let approachSeenCursorY = 0;
+let approachCooldownUntil = 0;
 let activityTimer: ReturnType<typeof setInterval> | null = null;
 let activitySchedule: ScheduledIdleActivity[] = [];
 let activityCooldownUntil = 0;
@@ -385,6 +391,73 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
+}
+
+function petWindowVisible(): boolean {
+  return (
+    mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isVisible()
+  );
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return;
+  const visible = petWindowVisible();
+  tray.setToolTip(visible ? "MCPet" : "MCPet (hidden)");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: visible ? "Hide pet" : "Show pet",
+        click: () => (visible ? hidePet() : showPet()),
+      },
+      { type: "separator" },
+      { label: "Quit MCPet", click: () => app.quit() },
+    ]),
+  );
+}
+
+function showPet(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.showInactive();
+  // The pet lives in exactly one place: on the desktop while shown, in the
+  // tray while hidden.
+  tray?.destroy();
+  tray = null;
+}
+
+function hidePet(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  cancelApproach();
+  resetHover();
+  mainWindow.hide();
+  createTray();
+}
+
+function togglePetVisibility(): void {
+  if (petWindowVisible()) hidePet();
+  else showPet();
+}
+
+function createTray(): void {
+  if (tray) return;
+  const icon = nativeImage.createFromDataURL(
+    trayIconDataUrl ?? TRAY_ICON_DATA_URL,
+  );
+  // macOS menu-bar icons are template images; Windows/Linux keep the color.
+  if (process.platform === "darwin") icon.setTemplateImage(true);
+  try {
+    tray = new Tray(icon);
+  } catch (error) {
+    console.error("[mcpet] tray unavailable:", error);
+    tray = null;
+    return;
+  }
+  tray.setToolTip("MCPet");
+  // macOS opens the context menu on click when one is set; elsewhere a
+  // left-click toggles the pet and right-click opens the menu.
+  if (process.platform !== "darwin") {
+    tray.on("click", togglePetVisibility);
+  }
+  refreshTrayMenu();
 }
 
 function toHitRect(value: unknown): HitRect | null {
@@ -970,6 +1043,7 @@ function updateHover(): void {
   if (
     !petWindow ||
     petWindow.isDestroyed() ||
+    !petWindow.isVisible() ||
     !rect ||
     approachState !== "idle"
   ) {
@@ -1186,6 +1260,7 @@ async function beginApproach(
   approachHomeX = homeX;
   approachHomeY = homeY;
   approachScared = false;
+  approachCooldownUntil = Date.now() + settings.approachCooldownMs;
   startApproachSegment(cursorX, cursorY, homeX, homeY);
 }
 
@@ -1194,6 +1269,13 @@ function updateApproach(): void {
   const petWindow = mainWindow;
   const rect = hitRegions?.pet;
   if (!petWindow || petWindow.isDestroyed() || !rect) {
+    if (approachState !== "idle") cancelApproach();
+    approachSince = 0;
+    return;
+  }
+
+  if (!petWindow.isVisible()) {
+    // A hidden pet must not creep or react to the cursor.
     if (approachState !== "idle") cancelApproach();
     approachSince = 0;
     return;
@@ -1291,6 +1373,15 @@ function updateApproach(): void {
 
   approachArmed = false;
   approachSince = 0;
+  if (now < approachCooldownUntil) {
+    // A creep started recently. Swallow this dwell, forget any scare, and
+    // require a fresh cursor move after the cooldown so the pet does not fire
+    // the moment the cooldown ends.
+    approachScared = false;
+    approachCursorX = cursor.x;
+    approachCursorY = cursor.y;
+    return;
+  }
   void beginApproach(cursor.x, cursor.y, distance, centerX, centerY);
 }
 
@@ -1611,6 +1702,21 @@ function registerIpc(): void {
     updateMousePassthrough();
   });
 
+  ipcMain.on("pet:tray-icon", (_event, value: unknown) => {
+    if (
+      typeof value !== "string" ||
+      !value.startsWith("data:image/png;base64,") ||
+      value.length > 128 * 1024
+    ) {
+      return;
+    }
+    const image = nativeImage.createFromDataURL(value);
+    if (image.isEmpty()) return;
+    if (process.platform === "darwin") image.setTemplateImage(true);
+    trayIconDataUrl = value;
+    tray?.setImage(image);
+  });
+
   ipcMain.on("pet:context-menu", () => {
     const window = mainWindow;
     if (!window) return;
@@ -1631,6 +1737,8 @@ function registerIpc(): void {
         label: "Copy MCP config",
         click: () => copyMcpConfig(),
       },
+      { type: "separator" },
+      { label: "Hide pet", click: () => hidePet() },
       { type: "separator" },
       { label: "Quit MCPet", click: () => app.quit() },
     ]).popup({ window });
@@ -1745,7 +1853,7 @@ if (!gotLock || !gotFileLock) {
 } else {
   app.on("will-quit", releaseInstanceLock);
   app.on("second-instance", () => {
-    mainWindow?.showInactive();
+    showPet();
   });
 
   app.whenReady().then(async () => {
@@ -1797,12 +1905,14 @@ if (!gotLock || !gotFileLock) {
     agentEventPipe.start();
 
     app.on("activate", () => {
-      if (mainWindow) mainWindow.showInactive();
+      if (mainWindow) showPet();
       else createWindow();
     });
   });
 
   app.on("before-quit", () => {
+    tray?.destroy();
+    tray = null;
     if (mousePoll !== null) {
       clearInterval(mousePoll);
       mousePoll = null;

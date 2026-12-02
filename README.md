@@ -99,6 +99,13 @@ that provides it.
 - **Right-click → Pet** → switch between installed pet packs.
 - **Right-click → Copy MCP config** → copies the host-ready `mcpServers`
   entry for this installation, with the absolute path to `mcp/server.mjs`.
+- **Right-click → Hide pet** → the pet moves into the tray: the window hides
+  and a mini icon of the active pet appears. Showing it removes the tray
+  icon, so the pet lives in one place. Presence tracking and agent control
+  keep running while it is hidden.
+- **Tray icon** → the active pet's idle frame, scaled down. Left-click shows
+  the pet on Windows/Linux; its menu has Show pet and Quit. On macOS,
+  clicking the menu-bar icon opens that menu.
 - **Right-click → Quit** → close the pet.
 
 ## Project config
@@ -116,7 +123,7 @@ the MCP bridge:
   },
   "petActions": {
     "hover": { "action": "jumping", "delayMs": 1500, "message": "boing!" },
-    "approach": { "radiusPx": 240, "distancePx": 60 },
+    "approach": { "radiusPx": 240, "distancePx": 60, "cooldownMs": 60000 },
     "idleActivities": [
       { "action": "dance", "minDelayMs": 600000, "maxDelayMs": 1200000, "when": "present" },
       { "action": "bounce", "minDelayMs": 300000, "maxDelayMs": 600000, "when": "present" }
@@ -500,7 +507,7 @@ Settings live in `config.json` beside `runtime.json`:
   },
   "petActions": {
     "hover": { "action": "jumping", "delayMs": 1500, "message": "boing!" },
-    "approach": { "radiusPx": 240, "distancePx": 60 },
+    "approach": { "radiusPx": 240, "distancePx": 60, "cooldownMs": 60000 },
     "idleActivities": [
       { "action": "dance", "minDelayMs": 600000, "maxDelayMs": 1200000, "when": "present" },
       { "action": "bounce", "minDelayMs": 300000, "maxDelayMs": 600000, "when": "present" }
@@ -712,7 +719,10 @@ Two configurable reactions run while the pet is idle:
   still for about 1.2 s before cautiously trying again. If the cursor stays
   still throughout, it pauses ~0.6 s and returns home normally at ~800 px/s.
   Short creeps move at ~120 px/s; longer ones speed up to keep each leg near
-  five seconds. Hover is suppressed while an approach is actively moving, but
+  five seconds. At most one approach starts per `petActions.approach.cooldownMs`
+  (default 60 seconds; set it to 0 to allow immediate repeats), and a dwell
+  swallowed by the cooldown needs a fresh cursor move before it can try again.
+  Hover is suppressed while an approach is actively moving, but
   if the cursor lands on the pet, the approach is abandoned and the hover
   reaction takes over.
 
@@ -892,7 +902,7 @@ interaction tests.
   action sets instead).
 - Per-pack scale/offset and hit actions.
 - Pixel-level alpha hit-testing inside the transparent parts of a sprite cell.
-- Tray icon and start-at-login.
+- Start-at-login.
 - Config UI (currently a JSON file).
 - Packaging with electron-builder.
 - Host presence bridge (run state, dreaming, task notifications) using

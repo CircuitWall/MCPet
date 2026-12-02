@@ -159,6 +159,7 @@ async function main() {
         hoverMessage: "integration boing",
         approachRadiusPx: 1500,
         approachDistancePx: 1500,
+        approachCooldownMs: 0,
         duringAction: {
           hover: "queue",
           approach: "cancel",
