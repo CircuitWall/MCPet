@@ -9,6 +9,7 @@ import {
   EVENT_TYPE_PATTERN,
   IDENTIFIER_PATTERN,
   MAX_ACTION_DURATION_MS,
+  MAX_APPROACH_COOLDOWN_MS,
   MAX_APPROACH_DISTANCE_PX,
   MAX_APPROACH_RADIUS_PX,
   MAX_AWAY_TIMEOUT_MS,
@@ -20,6 +21,7 @@ import {
   MAX_WEBHOOK_INTERVAL_MS,
   MAX_WEBHOOK_TIMEOUT_MS,
   MIN_ACTION_DURATION_MS,
+  MIN_APPROACH_COOLDOWN_MS,
   MIN_APPROACH_DISTANCE_PX,
   MIN_APPROACH_RADIUS_PX,
   MIN_AWAY_TIMEOUT_MS,
@@ -56,7 +58,7 @@ import {
  *   "userStatus": { "awayTimeoutMs": ..., "welcomeBackMessage": ... },
  *   "petActions": {
  *     "hover": { "action": ..., "delayMs": ..., "message": ... },
- *     "approach": { "radiusPx": ..., "distancePx": ... },
+ *     "approach": { "radiusPx": ..., "distancePx": ..., "cooldownMs": ... },
  *     "idleActivities": [...]
  *   },
  *   "duringAction": { "hover": ..., "approach": ..., "welcomeBack": ..., "idleActivities": ... }
@@ -74,6 +76,7 @@ export interface BehaviorSource {
   hoverMessage?: unknown;
   approachRadiusPx?: unknown;
   approachDistancePx?: unknown;
+  approachCooldownMs?: unknown;
   idleActivities?: unknown;
 }
 
@@ -109,6 +112,7 @@ interface BehaviorValues {
   hoverMessage: unknown;
   approachRadiusPx: unknown;
   approachDistancePx: unknown;
+  approachCooldownMs: unknown;
   idleActivities: unknown;
   sleepSchedule: unknown;
   duringAction: unknown;
@@ -144,6 +148,10 @@ function behaviorValues(source: BehaviorSource): BehaviorValues {
     approachDistancePx: firstDefined(
       approach.distancePx,
       source.approachDistancePx,
+    ),
+    approachCooldownMs: firstDefined(
+      approach.cooldownMs,
+      source.approachCooldownMs,
     ),
     idleActivities: firstDefined(
       petActions.idleActivities,
@@ -565,6 +573,12 @@ export function defaultSettings(project: ProjectConfig): PetSettings {
       MIN_APPROACH_DISTANCE_PX,
       MAX_APPROACH_DISTANCE_PX,
     ),
+    approachCooldownMs: pickBoundedInt(
+      behavior.approachCooldownMs,
+      DEFAULT_SETTINGS.approachCooldownMs,
+      MIN_APPROACH_COOLDOWN_MS,
+      MAX_APPROACH_COOLDOWN_MS,
+    ),
     idleActivities: pickIdleActivities(
       behavior.idleActivities,
       DEFAULT_SETTINGS.idleActivities,
@@ -643,6 +657,12 @@ export function normalizeSettings(
       MIN_APPROACH_DISTANCE_PX,
       MAX_APPROACH_DISTANCE_PX,
     ),
+    approachCooldownMs: pickBoundedInt(
+      behavior.approachCooldownMs,
+      defaults.approachCooldownMs,
+      MIN_APPROACH_COOLDOWN_MS,
+      MAX_APPROACH_COOLDOWN_MS,
+    ),
     idleActivities: pickIdleActivities(
       behavior.idleActivities,
       defaults.idleActivities,
@@ -692,6 +712,7 @@ export function serializedSettings(settings: PetSettings): Record<string, unknow
       approach: {
         radiusPx: settings.approachRadiusPx,
         distancePx: settings.approachDistancePx,
+        cooldownMs: settings.approachCooldownMs,
       },
       idleActivities: settings.idleActivities.map((entry) => ({ ...entry })),
       sleepSchedule: { ...settings.sleepSchedule },

@@ -26,6 +26,7 @@ export interface McpetApi {
   focusWindow(): void;
   quit(): void;
   showContextMenu(): void;
+  setTrayIcon(dataUrl: string): void;
   onCommand(callback: (envelope: PetCommandEnvelope) => void): () => void;
   sendResult(result: PetCommandResult): void;
   onNotification(

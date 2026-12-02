@@ -60,6 +60,8 @@ let currentAction = "idle";
 let frame = 0;
 let frameStartedAt = performance.now();
 let animationFrame = 0;
+let bootstrapped = false;
+let lastTrayIconDataUrl = "";
 let bubbleTimer: number | null = null;
 let bubbleUrl: string | null = null;
 let activeNotification: PetNotification | null = null;
@@ -99,6 +101,7 @@ let pendingAgentMessage: HTMLDivElement | null = null;
 let pendingAgentMarkdown = "";
 
 const sprite = new Image();
+sprite.addEventListener("load", sendTrayIcon);
 sprite.src = "./pets/placeholder/spritesheet.svg";
 
 function drawFallback(): void {
@@ -134,6 +137,84 @@ function drawSpriteIndex(index: number): void {
   } else {
     drawFallback();
   }
+}
+
+const TRAY_ICON_SIZE = 32;
+
+/**
+ * Render the active pet's first (idle) frame as a mini icon for the tray.
+ * The atlas cell carries transparent padding, so the opaque bounds are
+ * cropped first and the result is scaled to fit a 32×32 icon.
+ */
+function trayIconDataUrl(): string | null {
+  if (!sprite.complete || sprite.naturalWidth === 0) return null;
+  const width = frameSpec.width;
+  const height = frameSpec.height;
+  if (width <= 0 || height <= 0) return null;
+
+  const frameCanvas = document.createElement("canvas");
+  frameCanvas.width = width;
+  frameCanvas.height = height;
+  const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+  if (!frameCtx) return null;
+  frameCtx.drawImage(sprite, 0, 0, width, height, 0, 0, width, height);
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  try {
+    const pixels = frameCtx.getImageData(0, 0, width, height).data;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (pixels[(y * width + x) * 4 + 3] === 0) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  } catch {
+    minX = 0;
+    minY = 0;
+    maxX = width - 1;
+    maxY = height - 1;
+  }
+  if (maxX < minX || maxY < minY) return null;
+
+  const cropWidth = maxX - minX + 1;
+  const cropHeight = maxY - minY + 1;
+  const scale = Math.min(TRAY_ICON_SIZE / cropWidth, TRAY_ICON_SIZE / cropHeight);
+  const drawWidth = Math.max(1, Math.round(cropWidth * scale));
+  const drawHeight = Math.max(1, Math.round(cropHeight * scale));
+
+  const iconCanvas = document.createElement("canvas");
+  iconCanvas.width = TRAY_ICON_SIZE;
+  iconCanvas.height = TRAY_ICON_SIZE;
+  const iconCtx = iconCanvas.getContext("2d");
+  if (!iconCtx) return null;
+  iconCtx.imageSmoothingEnabled = true;
+  iconCtx.imageSmoothingQuality = "high";
+  iconCtx.drawImage(
+    frameCanvas,
+    minX,
+    minY,
+    cropWidth,
+    cropHeight,
+    Math.floor((TRAY_ICON_SIZE - drawWidth) / 2),
+    Math.floor((TRAY_ICON_SIZE - drawHeight) / 2),
+    drawWidth,
+    drawHeight,
+  );
+  return iconCanvas.toDataURL("image/png");
+}
+
+function sendTrayIcon(): void {
+  if (!bootstrapped) return;
+  const dataUrl = trayIconDataUrl();
+  if (!dataUrl || dataUrl === lastTrayIconDataUrl) return;
+  lastTrayIconDataUrl = dataUrl;
+  window.mcpet.setTrayIcon(dataUrl);
 }
 
 function animationFor(id: string): PetAnimationInfo | undefined {
@@ -542,6 +623,8 @@ async function loadBootstrap(): Promise<void> {
     applyScale();
     setActivePet({ ...PLACEHOLDER_PET });
   }
+  bootstrapped = true;
+  sendTrayIcon();
 }
 
 function sendResult(result: PetCommandResult): void {

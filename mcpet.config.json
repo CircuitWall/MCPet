@@ -12,8 +12,9 @@
       "message": "boing!"
     },
     "approach": {
-      "radiusPx": 1500,
-      "distancePx": 1500
+      "radiusPx": 1000,
+      "distancePx": 500,
+      "cooldownMs": 60000
     },
     "idleActivities": [
       {

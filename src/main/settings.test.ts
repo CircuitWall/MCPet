@@ -6,6 +6,7 @@ import {
   DEFAULT_SERVER,
   DEFAULT_SETTINGS,
   DEFAULT_WEBHOOK,
+  MAX_APPROACH_COOLDOWN_MS,
   MAX_WEBHOOK_INTERVAL_MS,
   MIN_WEBHOOK_INTERVAL_MS,
 } from "../shared/types";
@@ -151,6 +152,29 @@ describe("defaultSettings", () => {
     expect(settings.hoverAction).toBe("bounce");
   });
 
+  it("normalizes the approach cooldown and prefers the grouped key", () => {
+    expect(
+      defaultSettings(
+        project({
+          petActions: { approach: { cooldownMs: 5_000 } },
+          approachCooldownMs: 9_000,
+        }),
+      ).approachCooldownMs,
+    ).toBe(5_000);
+    expect(
+      defaultSettings(project({ approachCooldownMs: 7_500 })).approachCooldownMs,
+    ).toBe(7_500);
+    expect(
+      defaultSettings(project({ petActions: { approach: { cooldownMs: -1 } } }))
+        .approachCooldownMs,
+    ).toBe(0);
+    expect(
+      defaultSettings(
+        project({ petActions: { approach: { cooldownMs: 9_999_999 } } }),
+      ).approachCooldownMs,
+    ).toBe(MAX_APPROACH_COOLDOWN_MS);
+  });
+
   it("accepts legacy project keys", () => {
     const settings = defaultSettings(
       project({
@@ -282,13 +306,19 @@ describe("normalizeSettings", () => {
   it("serializes grouped behavior keys", () => {
     const serialized = serializedSettings(defaultSettings(project())) as {
       userStatus: { awayTimeoutMs: number };
-      petActions: { hover: { action: string } };
+      petActions: {
+        hover: { action: string };
+        approach: { cooldownMs: number };
+      };
     };
     expect(serialized.userStatus.awayTimeoutMs).toBe(
       DEFAULT_SETTINGS.awayTimeoutMs,
     );
     expect(serialized.petActions.hover.action).toBe(
       DEFAULT_SETTINGS.hoverAction,
+    );
+    expect(serialized.petActions.approach.cooldownMs).toBe(
+      DEFAULT_SETTINGS.approachCooldownMs,
     );
   });
 });

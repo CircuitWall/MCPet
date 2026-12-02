@@ -32,6 +32,7 @@ const api: McpetApi = {
   focusWindow: () => ipcRenderer.send("pet:focus-window"),
   quit: () => ipcRenderer.send("pet:quit"),
   showContextMenu: () => ipcRenderer.send("pet:context-menu"),
+  setTrayIcon: (dataUrl) => ipcRenderer.send("pet:tray-icon", dataUrl),
   onCommand: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, envelope: PetCommandEnvelope) => {
       callback(envelope);
