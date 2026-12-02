@@ -32,22 +32,18 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { configPath, runtimePath } from "../mcp/paths.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const APPDATA = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
-const RUNTIME_PATH =
-  process.env.MCPET_RUNTIME ?? join(APPDATA, "mcpet", "runtime.json");
-const CONFIG_PATH =
-  process.env.MCPET_CONFIG ?? join(APPDATA, "mcpet", "config.json");
+const RUNTIME_PATH = runtimePath();
+const CONFIG_PATH = configPath();
 
 function serverBase() {
   try {
     const cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-    const configured =
-      cfg.server?.url ?? cfg.jarelaUrl ?? cfg.serverUrl;
+    const configured = cfg.server?.url;
     if (typeof configured === "string" && configured.trim()) {
       return configured.trim().replace(/\/+$/, "");
     }
