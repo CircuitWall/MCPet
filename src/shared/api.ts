@@ -38,6 +38,8 @@ export interface McpetApi {
   onActivity(callback: (event: PetActivityEvent) => void): () => void;
   onSleepMode(callback: (event: PetSleepModeEvent) => void): () => void;
   chatSend(message: string): Promise<{ ok: boolean; error?: string }>;
+  /** Grow the pet window while the chat panel is open, then restore it. */
+  setChatExpanded(expanded: boolean): Promise<void>;
   onChatEvent(callback: (event: PetChatEvent) => void): () => void;
   notifySleepWake(): void;
   notifySleepInteraction(): void;

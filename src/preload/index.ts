@@ -100,6 +100,8 @@ const api: McpetApi = {
       ok: boolean;
       error?: string;
     }>,
+  setChatExpanded: (expanded) =>
+    ipcRenderer.invoke("pet:chat-expanded", expanded) as Promise<void>,
   onChatEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, event: PetChatEvent) => {
       callback(event);
