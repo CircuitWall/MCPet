@@ -58,11 +58,21 @@ npm run dev
 ```
 
 `npm run build` produces the Electron bundles in `out/`. `npm run deploy` (or
-`make deploy`) typechecks, rebuilds `out/`, stops the running pet, and starts
-the new build detached. Run from WSL, deploy detects the environment and hands
-the build/restart to the Windows Node/npm toolchain, because `node_modules`
-contains Windows-only TypeScript and Electron binaries. Packaging
-(electron-builder) is not set up yet.
+`make deploy`) typechecks, rebuilds `out/`, stops the running pet, installs a
+self-contained copy under `%LOCALAPPDATA%\Programs\MCPet`, refreshes the
+`MCPet` Start Menu shortcut (its icon is drawn from the active pet), and
+restarts the pet from that install. The install carries the Electron runtime,
+the built app, the stdio MCP bridge, the project config, and the bridge's
+production dependencies, so it does not read from the repository; rerun deploy
+after changing `mcpet.config.json`, pets, or source. `make launch` builds and
+runs the repository copy in the foreground when you want to test without
+installing. Run from WSL, deploy detects the environment and hands the
+build/install to the Windows Node/npm toolchain, because `node_modules`
+contains Windows-only TypeScript and Electron binaries. A full electron-builder
+installer is not set up.
+
+To uninstall the deployed app, quit the pet, remove
+`%LOCALAPPDATA%\Programs\MCPet`, and delete the `MCPet` Start Menu shortcut.
 
 ### Make targets
 
@@ -75,7 +85,7 @@ With GNU Make installed, the same tasks are available as `make` targets:
 | `make build` | `npm run build` |
 | `make start` | `npm run start` (preview built app) |
 | `make launch` | build, then launch the app in the foreground |
-| `make deploy` | `npm run deploy`; typecheck, rebuild, stop the running pet, and start the new build |
+| `make deploy` | `npm run deploy`; typecheck, rebuild, install under `%LOCALAPPDATA%\Programs\MCPet`, refresh the MCPet Start Menu shortcut, and restart from the install |
 | `make test-unit` | `npm run test:unit`; run the Vitest unit suite (settings, webhook templates/coalescing, chat transport, callback API, Markdown) |
 | `make test-integration` | `npm run test:integration`; Windows only: launch isolated pets and test hover, creep, user status, and idle activities |
 | `make test` | `npm test`; unit tests plus the reconnect check; any OS, no running app needed |
@@ -102,11 +112,10 @@ that provides it.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
   animating faster with faster movement, then idles when you stop.
 - **Right-click → Pet** → switch between installed pet packs.
-- **Right-click → Copy MCP config** → one click copies a ready-to-paste
-  `mcpServers` entry with absolute paths to Node and `mcp/server.mjs` (so it
-  works in hosts launched without your shell's PATH). **Copy MCP config as…**
-  offers the other host styles: the bare server entry, a server object with
-  `id`/`name`/`transport`, and a `claude mcp add` command.
+- **Right-click → Copy MCP config** → choose a ready-to-paste host format:
+  `mcpServers` JSON with absolute paths to Node and `mcp/server.mjs` (so it
+  works in hosts launched without your shell's PATH), the bare server entry, a
+  server object with `id`/`name`/`transport`, or a `claude mcp add` command.
 - **Right-click → Hide pet** → the pet moves into the tray: the window hides
   and a mini icon of the active pet appears. Showing it removes the tray
   icon, so the pet lives in one place. Presence tracking and agent control
@@ -285,8 +294,8 @@ app must be running; the host starts the bridge (`mcp/server.mjs`) itself.
 1. Start the pet (`npm run dev` or a built app).
 2. Run `npm run doctor` (or `make doctor`). It checks the runtime file, the
    control API, and the bridge, then prints a config entry with absolute paths.
-   The pet's **Copy MCP config** menu item copies the same entry in one click;
-   **Copy MCP config as…** has the other formats in the table below.
+   The pet's **Copy MCP config** submenu copies any of the formats in the
+   table below.
 3. Register the server in your host, using whichever form it accepts:
 
 | Host style | What to provide |

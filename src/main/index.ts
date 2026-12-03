@@ -1792,11 +1792,12 @@ function registerIpc(): void {
       { type: "separator" },
       {
         label: "Copy MCP config",
-        click: () => copyMcpConfig(),
-      },
-      {
-        label: "Copy MCP config as…",
         submenu: [
+          {
+            label: "mcpServers JSON",
+            click: () => copyMcpConfig("mcpServers"),
+          },
+          { type: "separator" },
           {
             label: "Server entry only",
             click: () => copyMcpConfig("entry"),
