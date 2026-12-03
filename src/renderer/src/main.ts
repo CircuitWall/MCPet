@@ -806,6 +806,7 @@ pet.addEventListener("pointerdown", (event) => {
     vy: 0,
     moved: false,
   };
+  window.mcpet.setDragging(true);
   pet.setPointerCapture(event.pointerId);
   pet.classList.add("dragging");
 });
@@ -850,6 +851,7 @@ function finishDrag(pointerId?: number): void {
   const wasClick = !dragging.moved;
   const wasMoved = dragging.moved;
   dragging = null;
+  window.mcpet.setDragging(false);
   clearDragIdleTimer();
   pet.classList.remove("dragging");
   if (wasClick) handlePetClick();
@@ -858,6 +860,10 @@ function finishDrag(pointerId?: number): void {
 
 pet.addEventListener("pointerup", (event) => finishDrag(event.pointerId));
 pet.addEventListener("pointercancel", () => finishDrag());
+// A release the page never saw (focus change, display change) must not leave
+// the drag, and the solid window, stuck.
+pet.addEventListener("lostpointercapture", (event) => finishDrag(event.pointerId));
+window.addEventListener("blur", () => finishDrag());
 pet.addEventListener("animationend", (event) => {
   if (event.animationName === "pet-hop") pet.classList.remove("hop");
 });
