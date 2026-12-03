@@ -23,6 +23,7 @@ import {
   resolveNodeCommand,
   type McpConfigFormat,
 } from "./mcp-config";
+import { windowPoint } from "./window-point";
 import { shouldIgnoreMouse, type HitRect, type HitRegions } from "./passthrough";
 import { startControlApi, type ControlApi } from "./control-api";
 import { PetChat } from "./chat";
@@ -1410,7 +1411,12 @@ function updateApproach(): void {
     approachCursorY = cursor.y;
     return;
   }
-  void beginApproach(cursor.x, cursor.y, distance, centerX, centerY);
+  beginApproach(cursor.x, cursor.y, distance, centerX, centerY).catch(
+    (error) => {
+      console.warn("approach start failed", error);
+      cancelApproach();
+    },
+  );
 }
 
 function sendGaze(index: number | null): void {
@@ -1587,7 +1593,9 @@ function movePetTo(
     throw new Error("pet window is not running");
   }
 
-  const target = clampedWindowPosition(x, y);
+  const clamped = clampedWindowPosition(x, y);
+  const target = windowPoint(clamped.x, clamped.y);
+  if (!target) throw new Error("move target is not a valid screen position");
   const wasMoving = movingTo !== null;
   cancelSmoothMove(false);
 
@@ -1629,10 +1637,16 @@ function movePetTo(
     }
 
     const progress = Math.min(1, (Date.now() - startedAt) / durationMs);
-    liveWindow.setPosition(
-      Math.round(bounds.x + dx * progress),
-      Math.round(bounds.y + dy * progress),
+    const step = windowPoint(
+      bounds.x + dx * progress,
+      bounds.y + dy * progress,
     );
+    if (!step) {
+      // Never let a bad coordinate throw out of a timer callback.
+      cancelSmoothMove(true);
+      return;
+    }
+    liveWindow.setPosition(step.x, step.y);
 
     if (progress >= 1) {
       liveWindow.setPosition(target.x, target.y);
@@ -1716,7 +1730,8 @@ function registerIpc(): void {
     const dy = Number(delta?.dy);
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const [x, y] = mainWindow.getPosition();
-    mainWindow.setPosition(Math.round(x + dx), Math.round(y + dy));
+    const next = windowPoint(x + dx, y + dy);
+    if (next) mainWindow.setPosition(next.x, next.y);
   });
 
   ipcMain.on("pet:quit", () => {
@@ -1940,7 +1955,14 @@ if (!gotLock || !gotFileLock) {
       updatePresence();
       updateGaze();
       updateHover();
-      updateApproach();
+      try {
+        updateApproach();
+      } catch (error) {
+        // A failed creep must not crash the main process from a timer.
+        console.warn("approach update failed", error);
+        cancelApproach();
+        cancelSmoothMove(true);
+      }
     }, 50);
     mousePoll.unref?.();
 
