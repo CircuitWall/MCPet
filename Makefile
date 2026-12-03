@@ -9,10 +9,10 @@ NODE ?= node
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev build start deploy typecheck check mcp test test-all test-unit test-integration doctor smoke smoke-reconnect clean distclean rebuild
+.PHONY: help install dev build start launch deploy typecheck check mcp test test-all test-unit test-integration doctor smoke smoke-reconnect clean distclean rebuild
 
 help:
-	@$(NODE) -e "console.log(['mcpet make targets:', '', '  install     Install npm dependencies', '  dev         Run the app with hot reload', '  build       Build main, preload, and renderer into out/', '  start       Preview the built app', '  deploy      Typecheck, build, stop the running pet, and start the new build', '  test-unit   Run the unit tests (vitest)', '  test-integration  Build and run the Windows-only integration tests', '  test        Unit tests plus the reconnect check (any OS, no app needed)', '  test-all    test, then the Windows-only integration suite', '  doctor      Check the pet, control API, and MCP bridge; print the host config', '  typecheck   Type-check TypeScript sources', '  check       Alias for typecheck', '  mcp         Run the stdio MCP bridge in the foreground', '  smoke       Smoke-test the MCP bridge (app must be running)', '  smoke-reconnect  Regression-test MCP reconnect (no app required)', '  clean       Remove build output (out/, dist/, release/)', '  distclean   Remove build output and node_modules', '  rebuild     Clean, then build', '', 'Run make with no target to print this list.'].join('\n'))"
+	@$(NODE) -e "console.log(['mcpet make targets:', '', '  install     Install npm dependencies', '  dev         Run the app with hot reload', '  build       Build main, preload, and renderer into out/', '  start       Preview the built app', '  launch      Build, then launch the app in the foreground', '  deploy      Typecheck, build, stop the running pet, and start the new build', '  test-unit   Run the unit tests (vitest)', '  test-integration  Build and run the Windows-only integration tests', '  test        Unit tests plus the reconnect check (any OS, no app needed)', '  test-all    test, then the Windows-only integration suite', '  doctor      Check the pet, control API, and MCP bridge; print the host config', '  typecheck   Type-check TypeScript sources', '  check       Alias for typecheck', '  mcp         Run the stdio MCP bridge in the foreground', '  smoke       Smoke-test the MCP bridge (app must be running)', '  smoke-reconnect  Regression-test MCP reconnect (no app required)', '  clean       Remove build output (out/, dist/, release/)', '  distclean   Remove build output and node_modules', '  rebuild     Clean, then build', '', 'Run make with no target to print this list.'].join('\n'))"
 
 install:
 	$(NPM) install
@@ -24,6 +24,9 @@ build:
 	$(NPM) run build
 
 start:
+	$(NPM) run start
+
+launch: build
 	$(NPM) run start
 
 deploy:

@@ -100,7 +100,17 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(320px, calc(100vw - 24px));
+  box-sizing: border-box;
+  /* Size to the conversation, then stop at a readable width and height.
+     The main process grows the window to these same caps while chat is
+     open (see CHAT_PANEL_* in src/main/index.ts). */
+  width: max-content;
+  min-width: min(280px, calc(100vw - 24px));
+  max-width: min(440px, calc(100vw - 24px));
+  max-height: min(
+    800px,
+    calc(100vh - var(--cell-height) * var(--pet-scale) - 22px)
+  );
   padding: 10px;
   border-radius: 16px;
   background: #ffffff;
@@ -127,9 +137,12 @@ body {
 
 .chat-log {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 6px;
-  max-height: 150px;
+  /* Grow with the transcript, then scroll inside the panel's height cap. */
+  min-height: 0;
+  max-height: 740px;
   overflow-y: auto;
   font-size: 13px;
   line-height: 1.35;

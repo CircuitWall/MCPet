@@ -19,8 +19,9 @@ MCP, so an agent host can drive it without an LLM turn in the pet itself.
   nearby cursor makes the pet creep over and then run home.
 - Single-instance guard enforced across user-data profiles.
 - Speech bubbles.
-- Click the pet to chat with an agent in a small input box above the pet;
-  replies appear in the same box.
+- Click the pet to chat with an agent in an input box above the pet; replies
+  appear in the same box, which grows with the conversation up to a readable
+  width and height before the transcript scrolls.
 - Outbound webhook events for user input and presence, with configurable
   destination, headers, event types, and JSON payload templates.
 - Drag to move the window; the pet runs in the drag direction and idles when
@@ -73,6 +74,7 @@ With GNU Make installed, the same tasks are available as `make` targets:
 | `make dev` | `npm run dev` (hot reload) |
 | `make build` | `npm run build` |
 | `make start` | `npm run start` (preview built app) |
+| `make launch` | build, then launch the app in the foreground |
 | `make deploy` | `npm run deploy`; typecheck, rebuild, stop the running pet, and start the new build |
 | `make test-unit` | `npm run test:unit`; run the Vitest unit suite (settings, webhook templates/coalescing, chat transport, callback API, Markdown) |
 | `make test-integration` | `npm run test:integration`; Windows only: launch isolated pets and test hover, creep, user status, and idle activities |
@@ -92,9 +94,10 @@ With GNU Make installed, the same tasks are available as `make` targets:
 it with winget, chocolatey, or scoop, or run the targets from an environment
 that provides it.
 
-- **Click the pet** → waves and toggles a small chat box above the pet. Type
-  a message and press Enter to talk to the agent; the reply appears in the same
-  box. Escape closes it.
+- **Click the pet** → waves and toggles the chat box above the pet. It sizes
+  itself to the conversation up to a readable limit in both width and height,
+  then scrolls. Type a message and press Enter to talk to the agent; the reply
+  appears in the same box. Escape closes it (and the pet window shrinks back).
 - **Click a speech bubble** → opens the URL attached by `pet_say`, if any.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
   animating faster with faster movement, then idles when you stop.

@@ -674,13 +674,24 @@ function setChatSending(sending: boolean): void {
   chatInput.placeholder = sending ? "Waiting for the agent…" : "Message the agent…";
 }
 
-function openChat(): void {
-  if (!chatOpen) {
-    chatOpen = true;
-    chat.classList.remove("hidden");
-    hideBubble();
-    sendHitRegions();
+async function openChat(): Promise<void> {
+  if (chatOpen) {
+    window.mcpet.focusWindow();
+    chatInput.focus();
+    return;
   }
+  chatOpen = true;
+  try {
+    // Make room for the panel before showing it, so a wide transcript is
+    // never clipped by the pet window while it grows.
+    await window.mcpet.setChatExpanded(true);
+  } catch {
+    // The window may be closing; show the panel in the space that exists.
+  }
+  if (!chatOpen) return;
+  chat.classList.remove("hidden");
+  hideBubble();
+  sendHitRegions();
   window.mcpet.focusWindow();
   chatInput.focus();
 }
@@ -691,11 +702,12 @@ function closeChat(): void {
   chat.classList.add("hidden");
   chatInput.blur();
   sendHitRegions();
+  void window.mcpet.setChatExpanded(false).catch(() => {});
 }
 
 function toggleChat(): void {
   if (chatOpen) closeChat();
-  else openChat();
+  else void openChat();
 }
 
 /**

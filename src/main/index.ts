@@ -65,9 +65,18 @@ app.setName("mcpet");
 const PET_WINDOW_MIN_WIDTH = 360;
 const PET_WINDOW_MIN_HEIGHT = 420;
 const PET_WINDOW_SIDE_SPACE = 72;
-// Leaves room above the sprite for a bubble or the chat box (input row plus
-// a bounded transcript) without clipping.
+// Leaves room above the sprite for a speech bubble without clipping. The
+// chat box gets its own, larger allowance while it is open.
 const PET_WINDOW_TOP_SPACE = 240;
+
+// The chat panel auto-sizes to its conversation between the caps in
+// style.css. While the chat is open, the window grows to hold the largest
+// panel so long replies reflow instead of clipping.
+const CHAT_PANEL_MAX_WIDTH = 440;
+const CHAT_PANEL_MAX_HEIGHT = 800;
+const CHAT_PANEL_SIDE_MARGIN = 24;
+const CHAT_PANEL_BOTTOM_GAP = 14;
+const CHAT_PANEL_TOP_MARGIN = 8;
 
 interface HitRect {
   x: number;
@@ -88,6 +97,7 @@ interface ScheduledIdleActivity {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let chatExpanded = false;
 let tray: Tray | null = null;
 let trayIconDataUrl: string | null = null;
 let settings: PetSettings = { ...DEFAULT_SETTINGS };
@@ -309,16 +319,28 @@ function activeFrame() {
 
 function petWindowSize(scale: number): { width: number; height: number } {
   const frame = activeFrame();
-  return {
-    width: Math.max(
-      PET_WINDOW_MIN_WIDTH,
-      Math.round(frame.width * scale + PET_WINDOW_SIDE_SPACE),
-    ),
-    height: Math.max(
-      PET_WINDOW_MIN_HEIGHT,
-      Math.round(frame.height * scale + PET_WINDOW_TOP_SPACE),
-    ),
-  };
+  const petHeight = frame.height * scale;
+  let width = Math.max(
+    PET_WINDOW_MIN_WIDTH,
+    Math.round(frame.width * scale + PET_WINDOW_SIDE_SPACE),
+  );
+  let height = Math.max(
+    PET_WINDOW_MIN_HEIGHT,
+    Math.round(petHeight + PET_WINDOW_TOP_SPACE),
+  );
+  if (chatExpanded) {
+    width = Math.max(width, CHAT_PANEL_MAX_WIDTH + CHAT_PANEL_SIDE_MARGIN);
+    height = Math.max(
+      height,
+      Math.round(
+        petHeight +
+          CHAT_PANEL_BOTTOM_GAP +
+          CHAT_PANEL_MAX_HEIGHT +
+          CHAT_PANEL_TOP_MARGIN,
+      ),
+    );
+  }
+  return { width, height };
 }
 
 function createWindow(): void {
@@ -362,6 +384,9 @@ function createWindow(): void {
     cancelApproach();
     resetHover();
     scheduledSleepActive = false;
+    // A reload closes the chat without the renderer reporting it.
+    chatExpanded = false;
+    resizePetWindow();
     presentNotification(notificationCenter.snapshot());
   });
   mainWindow.setIgnoreMouseEvents(true);
@@ -385,6 +410,7 @@ function createWindow(): void {
     lastUserActivityAt = Date.now();
     awaySince = null;
     scheduledSleepActive = false;
+    chatExpanded = false;
     mainWindow = null;
   });
 
@@ -506,16 +532,24 @@ function resizePetWindow(): void {
   const petWindow = mainWindow;
   if (!petWindow || petWindow.isDestroyed()) return;
 
-  const { width, height } = petWindowSize(settings.scale);
   const bounds = petWindow.getBounds();
-  if (bounds.width === width && bounds.height === height) return;
-
-  const x = Math.round(bounds.x + (bounds.width - width) / 2);
-  const y = bounds.y + bounds.height - height;
   const workArea = screen.getDisplayNearestPoint({
     x: bounds.x + bounds.width / 2,
     y: bounds.y + bounds.height,
   }).workArea;
+  // A chat-sized window can exceed a small work area; cap it there and let
+  // the renderer shrink the transcript to the remaining space.
+  const desired = petWindowSize(settings.scale);
+  const width = chatExpanded
+    ? Math.min(desired.width, workArea.width)
+    : desired.width;
+  const height = chatExpanded
+    ? Math.min(desired.height, workArea.height)
+    : desired.height;
+  if (bounds.width === width && bounds.height === height) return;
+
+  const x = Math.round(bounds.x + (bounds.width - width) / 2);
+  const y = bounds.y + bounds.height - height;
 
   const clampedX = Math.min(
     Math.max(x, workArea.x),
@@ -1660,6 +1694,16 @@ function registerIpc(): void {
   ipcMain.handle("pet:chat-send", (_event, value: unknown) =>
     petChat.send(typeof value === "string" ? value : ""),
   );
+
+  // The renderer opens the chat panel at its content-friendly size; the
+  // window grows or shrinks around the sprite to match.
+  ipcMain.handle("pet:chat-expanded", (_event, value: unknown) => {
+    const expanded = value === true;
+    if (expanded !== chatExpanded) {
+      chatExpanded = expanded;
+      resizePetWindow();
+    }
+  });
 
   ipcMain.on("pet:focus-window", () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
