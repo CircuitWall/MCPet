@@ -1,17 +1,26 @@
 #!/usr/bin/env node
 /**
- * Build the latest code, replace the running pet, and start it again.
+ * Build the latest code and deploy it to this host as an installed app.
  *
- * This project runs from the repository (electron-vite output), so "deploy"
- * means: typecheck, rebuild out/, stop the running Electron instance, and
- * launch the freshly built app detached.
+ * "Deploy" means: typecheck, rebuild out/, stop the running pet, install a
+ * self-contained copy under the user's Programs folder (Electron runtime,
+ * bundled app, MCP bridge, and its production dependencies), refresh the
+ * Start Menu shortcut, and launch the installed copy. The installed app does
+ * not read from the repository.
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -97,6 +106,225 @@ function runtimePath() {
 
 function lockPath() {
   return join(petDataDir(), "instance.lock");
+}
+
+/** Per-user application directory, independent of the repository checkout. */
+function installDir() {
+  if (process.platform === "win32") {
+    return join(
+      process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"),
+      "Programs",
+      "MCPet",
+    );
+  }
+  if (process.platform === "darwin") {
+    return join(homedir(), "Applications", "MCPet");
+  }
+  return join(
+    process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
+    "mcpet",
+  );
+}
+
+function runtimeBinary(install) {
+  if (process.platform === "win32") return join(install, "electron.exe");
+  if (process.platform === "darwin") {
+    return join(install, "Electron.app", "Contents", "MacOS", "Electron");
+  }
+  return join(install, "electron");
+}
+
+/**
+ * Copy the Electron runtime once per version. Leaving it in place keeps
+ * repeat deploys fast and preserves the shortcut target.
+ */
+function syncRuntime(install, electronDist) {
+  const versionPath = join(electronDist, "version");
+  const installedVersionPath = join(install, "version");
+  const sameRuntime =
+    existsSync(runtimeBinary(install)) &&
+    existsSync(installedVersionPath) &&
+    readFileSync(installedVersionPath, "utf8").trim() ===
+      readFileSync(versionPath, "utf8").trim();
+  if (sameRuntime) return;
+
+  console.log("deploy: installing the Electron runtime");
+  rmSync(install, { recursive: true, force: true });
+  mkdirSync(install, { recursive: true });
+  cpSync(electronDist, install, { recursive: true });
+}
+
+/**
+ * Refresh the app bundle under resources/app. Electron loads that directory
+ * as the packaged app, so it must carry the built output, the MCP bridge, the
+ * project config, and the bridge's runtime dependencies.
+ */
+function syncApp(install) {
+  const appDir = join(install, "resources", "app");
+  rmSync(appDir, { recursive: true, force: true });
+  mkdirSync(appDir, { recursive: true });
+
+  cpSync(join(ROOT, "out"), join(appDir, "out"), { recursive: true });
+  cpSync(join(ROOT, "mcp"), join(appDir, "mcp"), { recursive: true });
+
+  const projectConfig = join(ROOT, "mcpet.config.json");
+  if (existsSync(projectConfig)) {
+    cpSync(projectConfig, join(appDir, "mcpet.config.json"));
+  }
+
+  const packageJson = JSON.parse(
+    readFileSync(join(ROOT, "package.json"), "utf8"),
+  );
+  writeFileSync(
+    join(appDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: packageJson.name,
+        productName: "MCPet",
+        version: packageJson.version,
+        main: "out/main/index.js",
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  copyProductionDependencies(appDir);
+}
+
+/**
+ * The stdio MCP bridge is plain Node and imports its dependencies at runtime,
+ * unlike the bundled Electron app. Copy the production package tree so the
+ * host can start `<install>/resources/app/mcp/server.mjs`.
+ */
+function copyProductionDependencies(appDir) {
+  const npmArgs = ["ls", "--omit=dev", "--all", "--parseable"];
+  const result =
+    process.platform === "win32"
+      ? spawnSync(
+          process.env.ComSpec ?? "cmd.exe",
+          ["/d", "/s", "/c", `npm ${npmArgs.join(" ")}`],
+          {
+            cwd: ROOT,
+            encoding: "utf8",
+            windowsHide: true,
+            maxBuffer: 16 * 1024 * 1024,
+          },
+        )
+      : spawnSync("npm", npmArgs, {
+          cwd: ROOT,
+          encoding: "utf8",
+          maxBuffer: 16 * 1024 * 1024,
+        });
+
+  if (result.error) throw result.error;
+  const lines = (result.stdout ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (result.status !== 0 && lines.length === 0) {
+    throw new Error("failed to list production dependencies");
+  }
+
+  const copied = [];
+  for (const line of lines) {
+    const rel = relative(ROOT, line);
+    if (!rel.startsWith(`node_modules${sep}`)) continue;
+    // A package copy already carries its nested node_modules.
+    if (copied.some((root) => rel === root || rel.startsWith(`${root}${sep}`))) {
+      continue;
+    }
+    const destination = join(appDir, rel);
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(line, destination, { recursive: true });
+    copied.push(rel);
+  }
+  console.log(`deploy: copied ${copied.length} runtime packages for the MCP bridge`);
+}
+
+/** The pet whose idle frame should represent the app in the launcher. */
+function launcherPetId() {
+  const userConfig = readJson(join(petDataDir(), "config.json"));
+  const projectConfig = readJson(join(ROOT, "mcpet.config.json"));
+  for (const candidate of [
+    userConfig?.activePetId,
+    projectConfig?.defaultPet,
+    "placeholder",
+  ]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return "placeholder";
+}
+
+function generateLauncherIcon(install, electronBinary) {
+  if (process.platform !== "win32") return false;
+
+  const petsDir = join(install, "resources", "app", "out", "renderer", "pets");
+  let petId = launcherPetId();
+  if (!existsSync(join(petsDir, petId, "pet.json"))) petId = "placeholder";
+  if (!existsSync(join(petsDir, petId, "pet.json"))) {
+    console.warn("deploy: no pet manifest found; keeping the default icon");
+    return false;
+  }
+
+  console.log(`deploy: drawing the launcher icon from pet "${petId}"`);
+  const result = spawnSync(
+    electronBinary,
+    [
+      join(ROOT, "scripts", "make-pet-icon.mjs"),
+      join(install, "mcpet.ico"),
+      petsDir,
+      petId,
+    ],
+    { cwd: ROOT, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`failed to generate the launcher icon (${result.status})`);
+  }
+  return true;
+}
+
+/** Per-user Start Menu entry; launchers and Start search index it. */
+function syncLauncherShortcut(install) {
+  if (process.platform !== "win32") return null;
+
+  const programsDir = join(
+    process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"),
+    "Microsoft",
+    "Windows",
+    "Start Menu",
+    "Programs",
+  );
+  const shortcutPath = join(programsDir, "MCPet.lnk");
+  const target = join(install, "electron.exe");
+  const icon = join(install, "mcpet.ico");
+  const iconSource = existsSync(icon) ? icon : target;
+
+  mkdirSync(programsDir, { recursive: true });
+  const quote = (value) => `'${value.replace(/'/g, "''")}'`;
+  const script = [
+    "$shell = New-Object -ComObject WScript.Shell",
+    `$shortcut = $shell.CreateShortcut(${quote(shortcutPath)})`,
+    `$shortcut.TargetPath = ${quote(target)}`,
+    `$shortcut.WorkingDirectory = ${quote(install)}`,
+    `$shortcut.IconLocation = ${quote(`${iconSource},0`)}`,
+    "$shortcut.Description = 'MCPet desktop pet'",
+    "$shortcut.Save()",
+  ].join("; ");
+
+  const result = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`failed to update the Start Menu shortcut (${result.status})`);
+  }
+  return shortcutPath;
 }
 
 function readJson(path) {
@@ -236,13 +464,30 @@ async function main() {
     console.error("deploy: cannot locate the Electron binary");
     process.exit(1);
   }
+  const electronDist = join(dirname(require.resolve("electron")), "dist");
+  if (!existsSync(electronDist)) {
+    console.error("deploy: cannot locate the Electron distribution");
+    process.exit(1);
+  }
 
-  console.log("deploy: starting pet");
-  const child = spawn(electronBinary, ["."], {
-    cwd: ROOT,
+  const install = installDir();
+  console.log(`deploy: installing into ${install}`);
+  syncRuntime(install, electronDist);
+  syncApp(install);
+  generateLauncherIcon(install, electronBinary);
+  const shortcut = syncLauncherShortcut(install);
+
+  console.log("deploy: starting the installed pet");
+  // A dev shell can carry electron-vite overrides that would make the
+  // installed copy load repository sources or run as plain Node.
+  const childEnvironment = { ...process.env };
+  delete childEnvironment.ELECTRON_RENDERER_URL;
+  delete childEnvironment.ELECTRON_RUN_AS_NODE;
+  const child = spawn(runtimeBinary(install), [], {
+    cwd: install,
     detached: true,
     stdio: "ignore",
-    env: process.env,
+    env: childEnvironment,
   });
   child.unref();
 
@@ -291,6 +536,8 @@ async function main() {
     // Health already passed; status is informational.
   }
 
+  console.log(`deploy: installed into ${install}`);
+  if (shortcut) console.log(`deploy: launcher shortcut ${shortcut}`);
   console.log(
     `deploy: running pid=${runtime.pid} port=${runtime.port}` +
       (status?.pet?.id ? ` pet=${status.pet.id}` : "") +
