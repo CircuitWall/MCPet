@@ -23,6 +23,7 @@ import {
   resolveNodeCommand,
   type McpConfigFormat,
 } from "./mcp-config";
+import { shouldIgnoreMouse, type HitRect, type HitRegions } from "./passthrough";
 import { startControlApi, type ControlApi } from "./control-api";
 import { PetChat } from "./chat";
 import { AgentEventPipe } from "./agent-events";
@@ -78,19 +79,6 @@ const CHAT_PANEL_SIDE_MARGIN = 24;
 const CHAT_PANEL_BOTTOM_GAP = 14;
 const CHAT_PANEL_TOP_MARGIN = 8;
 
-interface HitRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface HitRegions {
-  pet: HitRect;
-  bubble: HitRect | null;
-  chat: HitRect | null;
-}
-
 interface ScheduledIdleActivity {
   config: IdleActivityConfig;
   nextAt: number;
@@ -106,6 +94,11 @@ let moveTimer: ReturnType<typeof setInterval> | null = null;
 let movingTo: { x: number; y: number } | null = null;
 let hitRegions: HitRegions | null = null;
 let mousePassthrough: boolean | null = null;
+// Set while the renderer reports a pointer held on the pet. The timestamp
+// lets a crashed or reloaded renderer release it instead of leaving the
+// window solid forever.
+let petDragActiveAt: number | null = null;
+const PET_DRAG_MAX_MS = 30_000;
 let mousePoll: ReturnType<typeof setInterval> | null = null;
 let eventThreadCache: { agentId: string; threadId: string } | null = null;
 let gazeIndex: number | null | undefined;
@@ -384,8 +377,10 @@ function createWindow(): void {
     cancelApproach();
     resetHover();
     scheduledSleepActive = false;
-    // A reload closes the chat without the renderer reporting it.
+    // A reload closes the chat and drops any drag without the renderer
+    // reporting it.
     chatExpanded = false;
+    petDragActiveAt = null;
     resizePetWindow();
     presentNotification(notificationCenter.snapshot());
   });
@@ -402,6 +397,7 @@ function createWindow(): void {
     resetHover();
     bridge.rejectAll("pet window closed");
     hitRegions = null;
+    petDragActiveAt = null;
     mousePassthrough = null;
     gazeIndex = undefined;
     gazeSentAt = 0;
@@ -508,20 +504,15 @@ function updateMousePassthrough(): void {
   const petWindow = mainWindow;
   if (!petWindow || petWindow.isDestroyed()) return;
 
-  let ignore = true;
-  if (hitRegions) {
-    const bounds = petWindow.getBounds();
-    const point = screen.getCursorScreenPoint();
-    const contains = (rect: HitRect): boolean =>
-      point.x >= bounds.x + rect.x &&
-      point.x <= bounds.x + rect.x + rect.width &&
-      point.y >= bounds.y + rect.y &&
-      point.y <= bounds.y + rect.y + rect.height;
-    ignore =
-      !contains(hitRegions.pet) &&
-      !(hitRegions.bubble !== null && contains(hitRegions.bubble)) &&
-      !(hitRegions.chat !== null && contains(hitRegions.chat));
+  if (petDragActiveAt !== null && Date.now() - petDragActiveAt > PET_DRAG_MAX_MS) {
+    petDragActiveAt = null;
   }
+  const ignore = shouldIgnoreMouse(
+    hitRegions,
+    petWindow.getBounds(),
+    screen.getCursorScreenPoint(),
+    petDragActiveAt !== null,
+  );
 
   if (mousePassthrough === ignore) return;
   mousePassthrough = ignore;
@@ -1720,6 +1711,7 @@ function registerIpc(): void {
     resetHover();
     cancelSmoothMove(true);
     if (!mainWindow) return;
+    if (petDragActiveAt !== null) petDragActiveAt = Date.now();
     const dx = Number(delta?.dx);
     const dy = Number(delta?.dy);
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
@@ -1737,6 +1729,11 @@ function registerIpc(): void {
 
   ipcMain.on("pet:sleep-wake", () => {
     markSleepInteraction();
+  });
+
+  ipcMain.on("pet:drag-state", (_event, active: unknown) => {
+    petDragActiveAt = active === true ? Date.now() : null;
+    updateMousePassthrough();
   });
 
   ipcMain.on("pet:set-hit-regions", (_event, value: unknown) => {
