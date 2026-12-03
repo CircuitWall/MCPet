@@ -135,6 +135,17 @@ function runtimeBinary(install) {
 }
 
 /**
+ * Where Electron looks for the packaged app: <install>/resources/app, or
+ * inside the bundle on macOS, where it ignores a sibling resources folder.
+ */
+function appResourcesDir(install) {
+  if (process.platform === "darwin") {
+    return join(install, "Electron.app", "Contents", "Resources", "app");
+  }
+  return join(install, "resources", "app");
+}
+
+/**
  * Copy the Electron runtime once per version. Leaving it in place keeps
  * repeat deploys fast and preserves the shortcut target.
  */
@@ -151,16 +162,29 @@ function syncRuntime(install, electronDist) {
   console.log("deploy: installing the Electron runtime");
   rmSync(install, { recursive: true, force: true });
   mkdirSync(install, { recursive: true });
-  cpSync(electronDist, install, { recursive: true });
+  if (process.platform === "win32") {
+    cpSync(electronDist, install, { recursive: true });
+  } else {
+    // cpSync rewrites the macOS framework's relative symlinks as absolute
+    // paths into node_modules, which breaks the bundle (helpers cannot find
+    // icudtl.dat) and ties the install to this checkout. cp -R keeps them.
+    const result = spawnSync("cp", ["-R", `${electronDist}/.`, install], {
+      stdio: "inherit",
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error(`failed to copy the Electron runtime (${result.status})`);
+    }
+  }
 }
 
 /**
- * Refresh the app bundle under resources/app. Electron loads that directory
+ * Refresh the app bundle under the runtime's app directory. Electron loads that directory
  * as the packaged app, so it must carry the built output, the MCP bridge, the
  * project config, and the bridge's runtime dependencies.
  */
 function syncApp(install) {
-  const appDir = join(install, "resources", "app");
+  const appDir = appResourcesDir(install);
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
 
@@ -195,7 +219,7 @@ function syncApp(install) {
 /**
  * The stdio MCP bridge is plain Node and imports its dependencies at runtime,
  * unlike the bundled Electron app. Copy the production package tree so the
- * host can start `<install>/resources/app/mcp/server.mjs`.
+ * host can start `mcp/server.mjs` inside that app directory.
  */
 function copyProductionDependencies(appDir) {
   const npmArgs = ["ls", "--omit=dev", "--all", "--parseable"];
@@ -261,7 +285,7 @@ function launcherPetId() {
 function generateLauncherIcon(install, electronBinary) {
   if (process.platform !== "win32") return false;
 
-  const petsDir = join(install, "resources", "app", "out", "renderer", "pets");
+  const petsDir = join(appResourcesDir(install), "out", "renderer", "pets");
   let petId = launcherPetId();
   if (!existsSync(join(petsDir, petId, "pet.json"))) petId = "placeholder";
   if (!existsSync(join(petsDir, petId, "pet.json"))) {

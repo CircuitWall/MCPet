@@ -17,6 +17,8 @@ export interface McpetApi {
   saveSettings(patch: Partial<PetSettings>): Promise<PetSettings>;
   onSettingsChanged(callback: (settings: PetSettings) => void): () => void;
   openUrl(url: string): Promise<boolean>;
+  /** Keeps the pet window solid while a pointer is held on the pet. */
+  setDragging(active: boolean): void;
   setHitRegions(regions: {
     pet: { x: number; y: number; width: number; height: number };
     bubble: { x: number; y: number; width: number; height: number } | null;
