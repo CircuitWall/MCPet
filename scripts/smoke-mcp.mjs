@@ -11,6 +11,9 @@ transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
 
 const client = new Client({ name: "mcpet-smoke", version: "0.1.0" });
 
+// Hoisted so the finally block can put the pet back even if a step throws.
+let startCenter = null;
+
 try {
   await client.connect(transport);
   const listed = await client.listTools();
@@ -22,7 +25,7 @@ try {
   const startWindow = statusData.window;
   const startScale = statusData.settings?.scale ?? 1.5;
   const frameHeight = statusData.pet?.frame?.height ?? 208;
-  const startCenter = startWindow
+  startCenter = startWindow
     ? {
         x: Math.round(startWindow.x + startWindow.width / 2),
         y: Math.round(startWindow.y + startWindow.height - (frameHeight * startScale) / 2),
@@ -118,19 +121,22 @@ try {
     console.log("LOOK: skipped (active pet is a V1 atlas with no look rows)");
   }
 
-  if (startCenter) {
-    const restored = await client.callTool({
-      name: "pet_move",
-      arguments: startCenter,
-    });
-    console.log(
-      "MOVE_RESTORED:",
-      JSON.stringify(restored.structuredContent ?? restored.content, null, 2),
-    );
-  }
-
   const stop = await client.callTool({ name: "pet_stop", arguments: {} });
   console.log("STOP:", JSON.stringify(stop.structuredContent ?? stop.content, null, 2));
 } finally {
+  if (startCenter) {
+    try {
+      const restored = await client.callTool({
+        name: "pet_move",
+        arguments: startCenter,
+      });
+      console.log(
+        "MOVE_RESTORED:",
+        JSON.stringify(restored.structuredContent ?? restored.content, null, 2),
+      );
+    } catch (error) {
+      console.error("MOVE_RESTORE_FAILED:", error instanceof Error ? error.message : error);
+    }
+  }
   await client.close();
 }

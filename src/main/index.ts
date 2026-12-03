@@ -15,11 +15,14 @@ import { dirname, join } from "node:path";
 import {
   loadProjectMcpSettings,
   loadSettings,
-  migrateLegacyUserData,
   runtimeFilePath,
   saveSettings,
 } from "./config";
-import { mcpServersConfigText } from "./mcp-config";
+import {
+  mcpConfigText,
+  resolveNodeCommand,
+  type McpConfigFormat,
+} from "./mcp-config";
 import { startControlApi, type ControlApi } from "./control-api";
 import { PetChat } from "./chat";
 import { AgentEventPipe } from "./agent-events";
@@ -1500,21 +1503,31 @@ async function openValidatedUrl(value: string): Promise<boolean> {
   }
 }
 
+const MCP_COPY_NOTES: Record<McpConfigFormat, string> = {
+  mcpServers: "Paste it into your host's mcpServers JSON.",
+  entry: "Paste the server entry into your host's MCP panel.",
+  object: "Paste the server object into your host's MCP panel.",
+  cli: "Run it in a terminal to register the server.",
+};
+
 /**
  * Copy the host-side MCP entry for this installation. The bridge is a stdio
  * server at <app>/mcp/server.mjs and finds the running pet through
- * runtime.json, so the snippet only needs the absolute script path.
+ * runtime.json, so the snippet only needs absolute paths for Node and the
+ * script, which keeps it working in hosts launched without a shell PATH.
  */
-function copyMcpConfig(): void {
+function copyMcpConfig(format: McpConfigFormat = "mcpServers"): void {
   const { serverName } = loadProjectMcpSettings();
-  const text = mcpServersConfigText(
+  const text = mcpConfigText(
+    format,
     serverName,
     join(app.getAppPath(), "mcp", "server.mjs"),
+    resolveNodeCommand(),
   );
   clipboard.writeText(text);
   notificationCenter.notify({
     title: "MCP config copied",
-    body: "Paste the mcpServers entry into your host.",
+    body: MCP_COPY_NOTES[format],
     severity: "success",
     source: "system",
     ttl_ms: 4_000,
@@ -1781,6 +1794,23 @@ function registerIpc(): void {
         label: "Copy MCP config",
         click: () => copyMcpConfig(),
       },
+      {
+        label: "Copy MCP config as…",
+        submenu: [
+          {
+            label: "Server entry only",
+            click: () => copyMcpConfig("entry"),
+          },
+          {
+            label: "Server object (id, name, transport)",
+            click: () => copyMcpConfig("object"),
+          },
+          {
+            label: "Claude Code command",
+            click: () => copyMcpConfig("cli"),
+          },
+        ],
+      },
       { type: "separator" },
       { label: "Hide pet", click: () => hidePet() },
       { type: "separator" },
@@ -1902,7 +1932,6 @@ if (!gotLock || !gotFileLock) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    migrateLegacyUserData();
     settings = loadSettings();
     registerIpc();
     createWindow();

@@ -89,14 +89,6 @@ export interface ProjectConfig extends BehaviorSource {
   chat?: unknown;
   agentEvents?: unknown;
   mcp?: unknown;
-
-  // Legacy keys accepted from pre-rename configs.
-  jarelaUrl?: unknown;
-  jarelaWebhook?: unknown;
-  systemEventsEnabled?: unknown;
-  systemEventAgentId?: unknown;
-  systemEventThreadId?: unknown;
-  systemEventTypes?: unknown;
 }
 
 export type StoredSettings = Partial<PetSettings> & {
@@ -266,14 +258,12 @@ function pickPath(value: unknown, fallback: string): string {
   return text.startsWith("/") ? text : `/${text}`;
 }
 
-function pickServer(value: unknown, legacyUrl: unknown, fallback: ServerSettings): ServerSettings {
+function pickServer(value: unknown, fallback: ServerSettings): ServerSettings {
   const raw = asRecord(value);
   const url =
     typeof raw.url === "string" && isHttpUrl(raw.url.trim())
       ? raw.url.trim()
-      : typeof legacyUrl === "string" && isHttpUrl(legacyUrl.trim())
-        ? legacyUrl.trim()
-        : fallback.url;
+      : fallback.url;
   return {
     url,
     eventsPath: pickPath(raw.eventsPath, fallback.eventsPath),
@@ -537,7 +527,7 @@ export function defaultSettings(project: ProjectConfig): PetSettings {
         ? project.defaultPet.trim()
         : DEFAULT_SETTINGS.activePetId,
     scale: pickScale(project.scale, DEFAULT_SETTINGS.scale),
-    server: pickServer(project.server, project.jarelaUrl, DEFAULT_SERVER),
+    server: pickServer(project.server, DEFAULT_SERVER),
     alwaysOnTop: pickBoolean(project.alwaysOnTop, DEFAULT_SETTINGS.alwaysOnTop),
     awayTimeoutMs: pickAwayTimeout(
       behavior.awayTimeoutMs,
@@ -591,20 +581,9 @@ export function defaultSettings(project: ProjectConfig): PetSettings {
       behavior.duringAction,
       DEFAULT_SETTINGS.duringAction,
     ),
-    webhook: pickWebhook(
-      project.webhook ?? project.jarelaWebhook,
-      DEFAULT_WEBHOOK,
-    ),
+    webhook: pickWebhook(project.webhook, DEFAULT_WEBHOOK),
     chat: pickChat(project.chat, DEFAULT_CHAT),
-    agentEvents: pickAgentEvents(
-      project.agentEvents ?? {
-        enabled: project.systemEventsEnabled,
-        agentId: project.systemEventAgentId,
-        threadId: project.systemEventThreadId,
-        types: project.systemEventTypes,
-      },
-      DEFAULT_AGENT_EVENTS,
-    ),
+    agentEvents: pickAgentEvents(project.agentEvents, DEFAULT_AGENT_EVENTS),
   };
 }
 
@@ -617,14 +596,13 @@ export function normalizeSettings(
   const behavior = behaviorValues(value);
   const merged = { ...defaults, ...value } as StoredSettings &
     Record<string, unknown>;
-  const legacy = value as Record<string, unknown>;
   return {
     activePetId:
       typeof merged.activePetId === "string" && merged.activePetId.trim()
         ? merged.activePetId.trim()
         : defaults.activePetId,
     scale: pickScale(merged.scale, defaults.scale),
-    server: pickServer(value.server, legacy.jarelaUrl, defaults.server),
+    server: pickServer(value.server, defaults.server),
     alwaysOnTop: pickBoolean(merged.alwaysOnTop, defaults.alwaysOnTop),
     awayTimeoutMs: pickAwayTimeout(
       behavior.awayTimeoutMs,
@@ -675,20 +653,9 @@ export function normalizeSettings(
       behavior.duringAction,
       defaults.duringAction,
     ),
-    webhook: pickWebhook(
-      value.webhook ?? legacy.jarelaWebhook,
-      defaults.webhook,
-    ),
+    webhook: pickWebhook(value.webhook, defaults.webhook),
     chat: pickChat(merged.chat, defaults.chat),
-    agentEvents: pickAgentEvents(
-      value.agentEvents ?? {
-        enabled: legacy.systemEventsEnabled,
-        agentId: legacy.systemEventAgentId,
-        threadId: legacy.systemEventThreadId,
-        types: legacy.systemEventTypes,
-      },
-      defaults.agentEvents,
-    ),
+    agentEvents: pickAgentEvents(value.agentEvents, defaults.agentEvents),
   };
 }
 
@@ -725,81 +692,4 @@ export function serializedSettings(settings: PetSettings): Record<string, unknow
       types: [...settings.agentEvents.types],
     },
   };
-}
-
-function mapLegacyKeys(config: Record<string, unknown>): Record<string, unknown> {
-  const next = { ...config };
-  if (next.server === undefined && typeof next.jarelaUrl === "string") {
-    next.server = { ...DEFAULT_SERVER, url: next.jarelaUrl };
-  }
-  if (next.webhook === undefined && next.jarelaWebhook !== undefined) {
-    next.webhook = {
-      ...(next.jarelaWebhook as Record<string, unknown>),
-      requestTimeoutMs: DEFAULT_WEBHOOK.requestTimeoutMs,
-      replyHeaders: {
-        url: "X-Jarela-Reply-Url",
-        token: "X-Jarela-Reply-Token",
-        device: "X-Jarela-Device-Name",
-      },
-    };
-  }
-  if (next.chat === undefined && next.jarelaWebhook !== undefined) {
-    // The legacy bridge echoes a remote_jid field in its callbacks.
-    next.chat = {
-      callback: { ...DEFAULT_CHAT.callback, remoteField: "remote_jid" },
-    };
-  }
-  if (next.agentEvents === undefined) {
-    next.agentEvents = {
-      enabled: next.systemEventsEnabled,
-      agentId: next.systemEventAgentId,
-      threadId: next.systemEventThreadId,
-      types: next.systemEventTypes,
-    };
-  }
-  for (const key of [
-    "jarelaUrl",
-    "jarelaWebhook",
-    "systemEventsEnabled",
-    "systemEventAgentId",
-    "systemEventThreadId",
-    "systemEventTypes",
-    // The URL-opening click hooks were removed; drop stale values.
-    "launchUrl",
-    "openUrlOnPetClick",
-    "openUrlOnPetDoubleClick",
-    "openUrlOnBubbleClick",
-    "openJarelaOnPetClick",
-    "openJarelaOnPetDoubleClick",
-    "openJarelaOnBubbleClick",
-  ]) {
-    delete next[key];
-  }
-  return next;
-}
-
-function rewriteLegacyStrings(value: unknown): unknown {
-  if (typeof value === "string") {
-    return value.startsWith("jarela_pet.") ? `mcpet.${value.slice(11)}` : value;
-  }
-  if (Array.isArray(value)) return value.map(rewriteLegacyStrings);
-  if (value !== null && typeof value === "object") {
-    const next: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      next[key] = rewriteLegacyStrings(entry);
-    }
-    return next;
-  }
-  return value;
-}
-
-/**
- * Rewrite a pre-rename user config into the current schema. Used only for
- * one-time migration of the legacy data directory; normalization also accepts
- * the legacy keys directly.
- */
-export function migrateLegacyConfig(value: unknown): Record<string, unknown> {
-  return mapLegacyKeys(
-    rewriteLegacyStrings(asRecord(value)) as Record<string, unknown>,
-  );
 }

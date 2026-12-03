@@ -1,6 +1,6 @@
 # MCPet
 
-MCPet (formerly jarela-pet) is a thin desktop pet for MCP hosts. It renders a
+MCPet is a thin desktop pet for MCP hosts. It renders a
 sprite-sheet pet in a transparent Electron window and exposes its actions over
 MCP, so an agent host can drive it without an LLM turn in the pet itself.
 
@@ -77,8 +77,10 @@ With GNU Make installed, the same tasks are available as `make` targets:
 | `make launch` | build, then launch the app in the foreground |
 | `make deploy` | `npm run deploy`; typecheck, rebuild, stop the running pet, and start the new build |
 | `make test-unit` | `npm run test:unit`; run the Vitest unit suite (settings, webhook templates/coalescing, chat transport, callback API, Markdown) |
-| `make test-integration` | `npm run test:integration`; launch isolated pets and test hover, creep, user status, and idle activities |
-| `make test` | unit tests, then the integration suite |
+| `make test-integration` | `npm run test:integration`; Windows only: launch isolated pets and test hover, creep, user status, and idle activities |
+| `make test` | `npm test`; unit tests plus the reconnect check; any OS, no running app needed |
+| `make test-all` | `make test`, then the Windows-only integration suite |
+| `make doctor` | `npm run doctor`; check the runtime file, control API, and MCP bridge, and print the host config |
 | `make typecheck` | `npm run typecheck` |
 | `make check` | alias for `typecheck` |
 | `make mcp` | run the stdio MCP bridge in the foreground |
@@ -100,8 +102,11 @@ that provides it.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
   animating faster with faster movement, then idles when you stop.
 - **Right-click → Pet** → switch between installed pet packs.
-- **Right-click → Copy MCP config** → copies the host-ready `mcpServers`
-  entry for this installation, with the absolute path to `mcp/server.mjs`.
+- **Right-click → Copy MCP config** → one click copies a ready-to-paste
+  `mcpServers` entry with absolute paths to Node and `mcp/server.mjs` (so it
+  works in hosts launched without your shell's PATH). **Copy MCP config as…**
+  offers the other host styles: the bare server entry, a server object with
+  `id`/`name`/`transport`, and a `claude mcp add` command.
 - **Right-click → Hide pet** → the pet moves into the tray: the window hides
   and a mini icon of the active pet appears. Showing it removes the tray
   icon, so the pet lives in one place. Presence tracking and agent control
@@ -225,8 +230,7 @@ Behavior settings are grouped into `userStatus` (presence), `petActions`
 while another action is playing). The older flat keys — `awayTimeoutMs`,
 `welcomeBackMessage`, `hoverAction`, `hoverDelayMs`, `hoverMessage`,
 `approachRadiusPx`, `approachDistancePx`, and `idleActivities` — are still
-accepted. Grouped values win when both forms are present. Legacy
-pre-rename keys from older configs are migrated automatically.
+accepted. Grouped values win when both forms are present.
 
 Host integration:
 
@@ -275,30 +279,40 @@ settings to change the behavior.
 
 ## Connect to an MCP host
 
-1. Start the pet (`npm run dev` or a built app).
-2. Add a stdio MCP server in your host.
+MCPet works with any agent host that can launch a stdio MCP server. The pet
+app must be running; the host starts the bridge (`mcp/server.mjs`) itself.
 
-Most hosts accept a standard `mcpServers` entry (or an equivalent panel with
-Name / Transport / command fields):
+1. Start the pet (`npm run dev` or a built app).
+2. Run `npm run doctor` (or `make doctor`). It checks the runtime file, the
+   control API, and the bridge, then prints a config entry with absolute paths.
+   The pet's **Copy MCP config** menu item copies the same entry in one click;
+   **Copy MCP config as…** has the other formats in the table below.
+3. Register the server in your host, using whichever form it accepts:
+
+| Host style | What to provide |
+| --- | --- |
+| JSON file with `mcpServers` (Claude Desktop, Cursor, Windsurf, and others) | The full snippet below |
+| Claude Code | `claude mcp add mcpet -- node /absolute/path/to/mcp/server.mjs` |
+| Panel that takes one server object | Only the inner `{"command": ..., "args": [...]}` |
+| Panel with separate fields | Transport `stdio`, command `node`, args = the absolute path to `mcp/server.mjs` |
+| Host that wants an `id`/`name`/`transport` object | `{"id": "mcpet", "name": "mcpet", "transport": "stdio", "command": "node", "args": ["/absolute/path/to/mcp/server.mjs"]}` |
 
 ```json
 {
   "mcpServers": {
     "mcpet": {
       "command": "node",
-      "args": ["C:\\path\\to\\mcpet\\mcp\\server.mjs"]
+      "args": ["/absolute/path/to/mcpet/mcp/server.mjs"]
     }
   }
 }
 ```
 
-Use the absolute path to this repository's `mcp/server.mjs`. If your host has
-an MCP panel with an advanced JSON spec, paste only the inner
-`{"command": ..., "args": [...]}` object; the panel adds its own wrapper.
-
-Right-click the pet and choose **Copy MCP config** to put this snippet on the
-clipboard with the correct absolute path and the `mcp.serverName` key already
-filled in.
+Use the absolute path to this repository's `mcp/server.mjs`. If the host is
+launched from a GUI and cannot find `node`, put the absolute path to Node in
+`command` instead (`which node`, or `where node` on Windows); `npm run doctor`
+prints it for you. The key (`mcpet`) comes from `mcp.serverName` in
+`mcpet.config.json`.
 
 The bridge reads the app's runtime file automatically:
 
@@ -307,18 +321,21 @@ The bridge reads the app's runtime file automatically:
 - Linux: `~/.config/mcpet/runtime.json`
 
 It contains the chosen loopback port and a per-launch bearer token. Override
-the lookup with `MCPET_URL` and `MCPET_TOKEN` if needed. The app rewrites this
-file every 5 seconds while running, and the bridge re-reads it per call, so a
-pet restart recovers without restarting the host. Run
-`npm run smoke:reconnect` to exercise that path against fake pets.
+the lookup with `MCPET_RUNTIME` (path to a runtime file), or with `MCPET_URL`
+and `MCPET_TOKEN`. The app rewrites this file every 5 seconds while running,
+and the bridge re-reads it per call, so a pet restart recovers without
+restarting the host. `npm run smoke:reconnect` exercises that path against
+fake pets.
 
-3. Enable the `pet_*` tools on the agent.
-4. Test:
+4. Enable the `pet_*` tools on the agent.
+5. Test:
 
 ```text
 Call pet_status, then pet_act with action_id "waving", then pet_say with
 "Hello from the pet."
 ```
+
+If something fails, `npm run doctor` names the failing step.
 
 ## Chat with an agent
 
@@ -538,9 +555,8 @@ Settings live in `config.json` beside `runtime.json`:
 }
 ```
 
-The app writes this grouped shape. Existing flat behavior keys and legacy
-pre-rename keys are still read and are migrated the next time settings are
-saved. `webhook` is stored with its full templates; the entry above is
+The app writes this grouped shape. Existing flat behavior keys are still read
+and are migrated the next time settings are saved. `webhook` is stored with its full templates; the entry above is
 abbreviated.
 
 - `server`: host base URL and endpoint paths; see
@@ -850,7 +866,9 @@ with no Electron process and no OS automation:
 - `markdown.test.ts` — GFM rendering and DOMPurify stripping of scripts,
   images, inline styles, and `javascript:` links (jsdom).
 
-`npm test` runs the unit suite and then the Windows integration suite.
+`npm test` runs the unit suite and the fake-pet reconnect check. Both are
+platform-independent and need no running app. `npm run test:all` adds the
+Windows-only integration suite below.
 
 ## Integration tests
 
@@ -871,7 +889,7 @@ file. It drives the Windows cursor and asserts through the live control API:
 - Dragging wakes it, and it re-sleeps after idling
 - An idle activity fires and shows its configured bubble
 
-The tests are Windows-only and take about a minute. The cursor tests move the
+The integration tests are Windows-only and take about a minute. The cursor tests move the
 system cursor and restore it afterwards. A production pet can keep running,
 but it will see the same cursor movement. The idle-activity and sleep checks
 launch separate isolated instances, so they cannot be disturbed by the
