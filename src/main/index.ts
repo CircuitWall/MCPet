@@ -34,6 +34,12 @@ import { RendererBridge } from "./renderer-bridge";
 import { ScriptRunner } from "./scripts";
 import { TRAY_ICON_DATA_URL } from "./tray-icon";
 import {
+  dragWindowPosition,
+  isWindowOnScreen,
+  recoverWindowPosition,
+  type Rect,
+} from "./window-guard";
+import {
   DEFAULT_SETTINGS,
   DEFAULT_AGENT_EVENT_TYPES,
   LOOK_ANGLES,
@@ -78,6 +84,16 @@ const CHAT_PANEL_MAX_HEIGHT = 800;
 const CHAT_PANEL_SIDE_MARGIN = 24;
 const CHAT_PANEL_BOTTOM_GAP = 14;
 const CHAT_PANEL_TOP_MARGIN = 8;
+
+// A desktop pet must never become unreachable. These intervals bound how long
+// it can stay lost after the OS drops its topmost state, minimizes it, moves it
+// off screen, or the renderer dies.
+const WINDOW_HEALTH_INTERVAL_MS = 2_000;
+const READY_TO_SHOW_FALLBACK_MS = 8_000;
+const RENDERER_RECOVERY_DELAY_MS = 1_000;
+const RENDERER_RECOVERY_WINDOW_MS = 60_000;
+const MAX_RENDERER_RESTARTS = 5;
+const UNRESPONSIVE_GRACE_MS = 10_000;
 
 interface ScheduledIdleActivity {
   config: IdleActivityConfig;
@@ -134,6 +150,17 @@ let scheduledSleepActive = false;
 let scheduledSleepSince = 0;
 let sleepWakeUntil = 0;
 let sleepScheduleRunning = false;
+
+// Window-health bookkeeping. `petHidden` is the one way the pet may be
+// invisible; every other disappearance is treated as a fault to repair.
+let petHidden = false;
+let petWindowReady = false;
+let quitting = false;
+let lastWindowHealthAt = 0;
+let readyToShowTimer: ReturnType<typeof setTimeout> | null = null;
+let rendererRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+let unresponsiveTimer: ReturnType<typeof setTimeout> | null = null;
+let rendererRestarts: number[] = [];
 
 const GAZE_DEAD_ZONE_PX = 16;
 const GAZE_IDLE_DELAY_MS = 1_200;
@@ -342,6 +369,7 @@ function createWindow(): void {
   const x = Math.max(workArea.x, workArea.x + workArea.width - width - 20);
   const y = Math.max(workArea.y, workArea.y + workArea.height - height - 20);
 
+  petWindowReady = false;
   mainWindow = new BrowserWindow({
     x,
     y,
@@ -382,16 +410,106 @@ function createWindow(): void {
     chatExpanded = false;
     petDragActiveAt = null;
     resizePetWindow();
+    assertPetOnTop();
     presentNotification(notificationCenter.snapshot());
   });
+  // A dead or hung renderer leaves a transparent window behind: the pet is
+  // running but nothing is drawn. Recover it instead of waiting for a restart.
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit") return;
+    scheduleRendererRecovery(`renderer process gone (${details.reason})`);
+  });
+  mainWindow.webContents.on("unresponsive", () => {
+    if (quitting || unresponsiveTimer !== null) return;
+    // Give a busy renderer a moment to answer before reloading it.
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null;
+      scheduleRendererRecovery("renderer unresponsive");
+    }, UNRESPONSIVE_GRACE_MS);
+    unresponsiveTimer.unref?.();
+  });
+  mainWindow.webContents.on("responsive", () => {
+    if (unresponsiveTimer === null) return;
+    clearTimeout(unresponsiveTimer);
+    unresponsiveTimer = null;
+  });
+  mainWindow.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      // -3 is ABORTED, which is normal for a superseded navigation.
+      if (!isMainFrame || errorCode === -3) return;
+      scheduleRendererRecovery(
+        `renderer failed to load (${errorCode} ${errorDescription})`,
+      );
+    },
+  );
   mainWindow.setIgnoreMouseEvents(true);
   mousePassthrough = true;
 
+  if (readyToShowTimer !== null) {
+    clearTimeout(readyToShowTimer);
+    readyToShowTimer = null;
+  }
+  readyToShowTimer = setTimeout(() => {
+    readyToShowTimer = null;
+    const petWindow = mainWindow;
+    if (!petWindow || petWindow.isDestroyed() || petHidden || petWindowReady) {
+      return;
+    }
+    // `ready-to-show` never fired (a known Electron failure on hidden
+    // windows); show anyway so a load stall cannot strand the pet.
+    console.warn("[mcpet] window never became ready to show; showing it anyway");
+    petWindowReady = true;
+    petWindow.showInactive();
+    assertPetOnTop();
+    dismissTray();
+  }, READY_TO_SHOW_FALLBACK_MS);
+  readyToShowTimer.unref?.();
+
   mainWindow.once("ready-to-show", () => {
+    if (readyToShowTimer !== null) {
+      clearTimeout(readyToShowTimer);
+      readyToShowTimer = null;
+    }
+    petWindowReady = true;
     mainWindow?.showInactive();
+    assertPetOnTop();
+    dismissTray();
+  });
+
+  // Showing the pet always means it belongs on top and in no tray.
+  mainWindow.on("show", () => {
+    if (petHidden) return;
+    dismissTray();
+    assertPetOnTop();
+  });
+
+  // Show Desktop (Win+D) and other shell commands can minimize every window.
+  // A skipTaskbar window has no taskbar button to restore it, so put it back.
+  mainWindow.on("minimize", () => {
+    if (petHidden || quitting) return;
+    setImmediate(() => {
+      const petWindow = mainWindow;
+      if (!petWindow || petWindow.isDestroyed() || petHidden || quitting) return;
+      petWindow.restore();
+      petWindow.showInactive();
+      assertPetOnTop();
+    });
   });
 
   mainWindow.on("closed", () => {
+    if (readyToShowTimer !== null) {
+      clearTimeout(readyToShowTimer);
+      readyToShowTimer = null;
+    }
+    if (rendererRecoveryTimer !== null) {
+      clearTimeout(rendererRecoveryTimer);
+      rendererRecoveryTimer = null;
+    }
+    if (unresponsiveTimer !== null) {
+      clearTimeout(unresponsiveTimer);
+      unresponsiveTimer = null;
+    }
     cancelSmoothMove(false);
     cancelApproach();
     resetHover();
@@ -407,6 +525,8 @@ function createWindow(): void {
     awaySince = null;
     scheduledSleepActive = false;
     chatExpanded = false;
+    petWindowReady = false;
+    petHidden = false;
     mainWindow = null;
   });
 
@@ -418,10 +538,128 @@ function createWindow(): void {
   }
 }
 
+function displayWorkAreas(): Rect[] {
+  return screen.getAllDisplays().map((display) => display.workArea);
+}
+
 function petWindowVisible(): boolean {
   return (
-    mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isVisible()
+    !petHidden &&
+    mainWindow !== null &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.isMinimized() &&
+    mainWindow.isVisible()
   );
+}
+
+function dismissTray(): void {
+  tray?.destroy();
+  tray = null;
+}
+
+/** Ask the renderer for a fresh frame without tripping over a closing window. */
+function repaintPetWindow(): void {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed() || petWindow.webContents.isDestroyed()) {
+    return;
+  }
+  petWindow.webContents.invalidate();
+}
+
+/**
+ * Keep the pet above normal windows. Windows can silently drop the topmost
+ * style after shell/activation changes (this API reads the native style), so
+ * compare before re-asserting instead of trusting Electron's cached flag.
+ */
+function assertPetOnTop(): void {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed() || !settings.alwaysOnTop) return;
+  petWindow.setAlwaysOnTop(true, "floating");
+  petWindow.moveTop();
+}
+
+/** Pull the window back if a monitor change or bad drag left it off screen. */
+function recoverWindowOnScreen(): boolean {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) return false;
+  const bounds = petWindow.getBounds();
+  const next = recoverWindowPosition(bounds, displayWorkAreas());
+  if (!next) return false;
+  console.warn(
+    `[mcpet] pet window was off screen at ${bounds.x},${bounds.y}; moving it to ${next.x},${next.y}`,
+  );
+  petWindow.setBounds({ ...bounds, x: next.x, y: next.y });
+  return true;
+}
+
+/**
+ * Repair the states that make the pet look like it vanished while the app is
+ * still running: minimized by the shell, demoted below other windows, or
+ * stranded on a display that no longer exists.
+ */
+function ensureWindowHealthy(): void {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed() || quitting || !petWindowReady) {
+    return;
+  }
+
+  if (!petHidden) {
+    if (petWindow.isMinimized()) {
+      petWindow.restore();
+      petWindow.showInactive();
+      repaintPetWindow();
+      assertPetOnTop();
+    }
+    if (!petWindow.isVisible()) {
+      petWindow.showInactive();
+      // A transparent window can come back from the shell without a frame;
+      // ask the renderer for a fresh paint.
+      repaintPetWindow();
+    }
+    if (settings.alwaysOnTop && !petWindow.isAlwaysOnTop()) {
+      console.warn("[mcpet] pet window lost always-on-top; restoring it");
+      assertPetOnTop();
+    }
+  }
+
+  recoverWindowOnScreen();
+}
+
+/**
+ * A renderer that crashes or hangs leaves a transparent window behind: the app
+ * looks alive but the pet is not drawn. Reload a bounded number of times so a
+ * persistent failure cannot spin the CPU.
+ */
+function scheduleRendererRecovery(reason: string): void {
+  if (quitting || rendererRecoveryTimer !== null) return;
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) return;
+
+  const now = Date.now();
+  rendererRestarts = rendererRestarts.filter(
+    (startedAt) => now - startedAt < RENDERER_RECOVERY_WINDOW_MS,
+  );
+  if (rendererRestarts.length >= MAX_RENDERER_RESTARTS) {
+    console.error(
+      `[mcpet] ${reason}; the renderer failed ${rendererRestarts.length} times in a minute, not reloading again`,
+    );
+    return;
+  }
+  rendererRestarts.push(now);
+  console.warn(`[mcpet] ${reason}; reloading the pet`);
+
+  rendererRecoveryTimer = setTimeout(() => {
+    rendererRecoveryTimer = null;
+    const liveWindow = mainWindow;
+    if (!liveWindow || liveWindow.isDestroyed() || quitting) return;
+    if (liveWindow.webContents.isDestroyed()) return;
+    liveWindow.webContents.reload();
+    if (!petHidden) {
+      liveWindow.showInactive();
+      assertPetOnTop();
+    }
+  }, RENDERER_RECOVERY_DELAY_MS);
+  rendererRecoveryTimer.unref?.();
 }
 
 function refreshTrayMenu(): void {
@@ -441,20 +679,50 @@ function refreshTrayMenu(): void {
 }
 
 function showPet(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.showInactive();
-  // The pet lives in exactly one place: on the desktop while shown, in the
-  // tray while hidden.
-  tray?.destroy();
-  tray = null;
+  if (quitting) return;
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) {
+    // The window can be gone while the app kept running. Returning here would
+    // leave the tray pointing at nothing, so rebuild the pet instead.
+    petHidden = false;
+    createWindow();
+    return;
+  }
+
+  petHidden = false;
+  if (petWindow.isMinimized()) petWindow.restore();
+  recoverWindowOnScreen();
+  petWindow.showInactive();
+  if (!petWindow.isVisible()) petWindow.show();
+  repaintPetWindow();
+  assertPetOnTop();
+  // Only retire the tray once the pet is really back. If showing failed, the
+  // tray stays so the user can try again.
+  if (petWindow.isVisible() && !petWindow.isMinimized()) dismissTray();
+  refreshTrayMenu();
 }
 
 function hidePet(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) return;
+  // The tray is the only way back; never hide without it.
+  petHidden = true;
+  createTray();
+  if (!tray) {
+    petHidden = false;
+    notificationCenter.notify({
+      title: "Couldn't hide the pet",
+      body: "The tray icon isn't available, so the pet stays on screen.",
+      severity: "warning",
+      source: "system",
+      ttl_ms: 5_000,
+    });
+    return;
+  }
   cancelApproach();
   resetHover();
-  mainWindow.hide();
-  createTray();
+  petWindow.hide();
+  refreshTrayMenu();
 }
 
 function togglePetVisibility(): void {
@@ -594,6 +862,19 @@ function applySettings(next: PetSettings): PetSettings {
   return settings;
 }
 
+function petWindowStatus(): PetStatus["window"] {
+  const petWindow = mainWindow;
+  if (!petWindow || petWindow.isDestroyed()) return null;
+  const bounds = petWindow.getBounds();
+  return {
+    ...bounds,
+    visible: petWindow.isVisible(),
+    minimized: petWindow.isMinimized(),
+    alwaysOnTop: petWindow.isAlwaysOnTop(),
+    onScreen: isWindowOnScreen(bounds, displayWorkAreas()),
+  };
+}
+
 async function getStatus(): Promise<PetStatus> {
   let rendererState: {
     currentAction?: string;
@@ -640,8 +921,7 @@ async function getStatus(): Promise<PetStatus> {
     action,
     bubble: rendererState.bubble ?? null,
     lookAngle: rendererState.lookAngle ?? null,
-    window:
-      mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null,
+    window: petWindowStatus(),
     moving: movingTo !== null,
     moveTarget: movingTo,
     notification: notificationCenter.snapshot(),
@@ -1715,8 +1995,9 @@ function registerIpc(): void {
     const dx = Number(delta?.dx);
     const dy = Number(delta?.dy);
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    const [x, y] = mainWindow.getPosition();
-    mainWindow.setPosition(Math.round(x + dx), Math.round(y + dy));
+    const bounds = mainWindow.getBounds();
+    const next = dragWindowPosition(bounds, dx, dy, displayWorkAreas());
+    mainWindow.setPosition(next.x, next.y);
   });
 
   ipcMain.on("pet:quit", () => {
@@ -1941,8 +2222,29 @@ if (!gotLock || !gotFileLock) {
       updateGaze();
       updateHover();
       updateApproach();
+      const now = Date.now();
+      if (now - lastWindowHealthAt >= WINDOW_HEALTH_INTERVAL_MS) {
+        lastWindowHealthAt = now;
+        ensureWindowHealthy();
+      }
     }, 50);
     mousePoll.unref?.();
+
+    // A monitor being unplugged, rearranged, or rescaled can move the pet's
+    // coordinates outside every remaining display.
+    const handleDisplayChange = (): void => {
+      recoverWindowOnScreen();
+    };
+    screen.on("display-removed", handleDisplayChange);
+    screen.on("display-added", handleDisplayChange);
+    screen.on("display-metrics-changed", handleDisplayChange);
+
+    // Sleep and lock/unlock are when Windows most often rearranges z-order.
+    const handleSessionResume = (): void => {
+      ensureWindowHealthy();
+    };
+    powerMonitor.on("resume", handleSessionResume);
+    powerMonitor.on("unlock-screen", handleSessionResume);
 
     try {
       controlApi = await startControlApi(
@@ -1982,8 +2284,21 @@ if (!gotLock || !gotFileLock) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
     tray?.destroy();
     tray = null;
+    if (readyToShowTimer !== null) {
+      clearTimeout(readyToShowTimer);
+      readyToShowTimer = null;
+    }
+    if (rendererRecoveryTimer !== null) {
+      clearTimeout(rendererRecoveryTimer);
+      rendererRecoveryTimer = null;
+    }
+    if (unresponsiveTimer !== null) {
+      clearTimeout(unresponsiveTimer);
+      unresponsiveTimer = null;
+    }
     if (mousePoll !== null) {
       clearInterval(mousePoll);
       mousePoll = null;

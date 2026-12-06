@@ -110,7 +110,12 @@ that provides it.
   appears in the same box. Escape closes it (and the pet window shrinks back).
 - **Click a speech bubble** → opens the URL attached by `pet_say`, if any.
 - **Drag** → moves the window; the pet runs left/right in the drag direction,
-  animating faster with faster movement, then idles when you stop.
+  animating faster with faster movement, then idles when you stop. Dragging is
+  clamped so the pet cannot be dragged completely off the desktop.
+- **Self-healing window** → if Windows drops the pet's always-on-top state,
+  minimizes it (Show Desktop / Win+D), a monitor change leaves it off screen,
+  or the renderer crashes, the pet repairs itself within a couple of seconds
+  instead of staying hidden behind other windows.
 - **Right-click → Pet** → switch between installed pet packs.
 - **Right-click → Copy MCP config** → choose a ready-to-paste host format:
   `mcpServers` JSON with absolute paths to Node and `mcp/server.mjs` (so it
