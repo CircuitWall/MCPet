@@ -284,6 +284,11 @@ async function main() {
     assert.equal(initial.pet.id, "claude");
     assert.equal(initial.userStatus.atComputer, true);
     assert.ok(["active", "idle"].includes(initial.userStatus.state));
+    // Window-health fields back the anti-vanish guardrails.
+    assert.equal(initial.window.visible, true);
+    assert.equal(initial.window.minimized, false);
+    assert.equal(initial.window.onScreen, true);
+    assert.equal(initial.window.alwaysOnTop, initial.settings.alwaysOnTop);
     const pet = petGeometry(initial);
     console.log(
       `running: pid=${runtime.pid} pet=${initial.pet.id} center=${Math.round(pet.centerX)},${Math.round(pet.centerY)}`,

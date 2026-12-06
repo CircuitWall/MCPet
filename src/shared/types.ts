@@ -825,7 +825,19 @@ export interface PetStatus {
   action: PetActionState;
   bubble: string | null;
   lookAngle: number | null;
-  window: { x: number; y: number; width: number; height: number } | null;
+  window: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    /** The OS window is shown (false while the pet is parked in the tray). */
+    visible: boolean;
+    minimized: boolean;
+    /** Native topmost state, which can diverge from `settings.alwaysOnTop`. */
+    alwaysOnTop: boolean;
+    /** At least part of the window is inside a display's work area. */
+    onScreen: boolean;
+  } | null;
   moving: boolean;
   moveTarget: { x: number; y: number } | null;
   notification: PetNotification | null;
